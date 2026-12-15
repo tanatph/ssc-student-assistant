@@ -1,0 +1,66 @@
+{
+  "name": "ระบบนิสิตช่วยงาน ศูนย์กีฬาสิรินธร มศว",
+  "short_name": "นิสิตช่วยงาน SSC",
+  "description": "ตารางเวร ลงเวลาด้วยใบหน้า แชท และงานเพิ่มเติมของนิสิตช่วยงาน ศูนย์กีฬาสิรินธร คณะพลศึกษา มศว",
+  "lang": "th",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#D71920",
+  "icons": [
+    {
+      "src": "assets/images/app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/images/app-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/images/app-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "ลงเวลา (สแกนหน้า)",
+      "url": "./#/work",
+      "icons": [
+        {
+          "src": "assets/images/app-icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "ตารางเวร",
+      "url": "./#/work/roster",
+      "icons": [
+        {
+          "src": "assets/images/app-icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "แชท",
+      "url": "./#/chat",
+      "icons": [
+        {
+          "src": "assets/images/app-icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ]
+}

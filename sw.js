@@ -1,0 +1,18 @@
+/* service worker ของแอปนิสิตช่วยงาน — สร้างอัตโนมัติโดย scripts/build-app.mjs (15 ธ.ค. 2569 11:20) */
+const CACHE = 'ssc-app-202612150420';
+const PRECACHE = ["./","index.html","manifest.webmanifest","assets/css/features.css","assets/css/style.css","assets/images/app-icon-192.png","assets/images/app-icon-512.png","assets/images/app-icon-maskable-512.png","assets/images/apple-touch-icon.png","assets/images/gallery/01.jpg","assets/images/gallery/02.jpg","assets/images/gallery/03.jpg","assets/images/gallery/04.jpg","assets/images/gallery/05.jpg","assets/images/gallery/06.jpg","assets/images/hero-sm.jpg","assets/images/hero.jpg","assets/images/ssc-logo-sm.jpg","assets/images/ssc-logo.png","assets/images/swu-logo.jpg","assets/js/client/backends.js","assets/js/client/store.js","assets/js/config.js","assets/js/content.js","assets/js/core/m-applications.js","assets/js/core/m-attendance.js","assets/js/core/m-certs.js","assets/js/core/m-chat.js","assets/js/core/m-jobs.js","assets/js/core/m-notify.js","assets/js/core/m-officers.js","assets/js/core/m-roster.js","assets/js/core/m-swaps.js","assets/js/core/util.js","assets/js/manual-videos.js","assets/js/ui/app.js","assets/js/ui/chat.js","assets/js/ui/dashboard.js","assets/js/ui/install.js","assets/js/ui/manual-data.js","assets/js/ui/manual.js","assets/js/ui/officers.js","assets/js/ui/profile.js","assets/js/ui/stickers.js","assets/js/ui/work.js"];
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(PRECACHE))); });
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ssc-app-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('message', (e) => { if (e.data === 'skipWaiting') self.skipWaiting(); });
+self.addEventListener('fetch', (e) => {
+  const req = e.request, url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return;   // API (Apps Script), ฟอนต์, CDN → ผ่านอินเทอร์เน็ตตามปกติ
+  if (req.mode === 'navigate') { e.respondWith(caches.match('index.html').then(r => r || fetch(req))); return; }
+  if (url.pathname.includes('/assets/manual/video/')) return;           // วิดีโอคู่มือ: ไม่เก็บในเครื่อง
+  e.respondWith(caches.match(req).then(r => r || fetch(req).then(res => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+    return res;
+  })));
+});
