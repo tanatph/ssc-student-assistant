@@ -44,6 +44,23 @@
     });
   }
 
+  /* หน้าเว็บที่เปิดผ่าน Apps Script อยู่ใน iframe ที่ Google ไม่ให้สิทธิ์กล้องสด (getUserMedia)
+     → ใช้แอปกล้องของเครื่องถ่ายเซลฟีแทน แล้วเทียบใบหน้าจากภาพนั้น */
+  const liveCamera = () => !(window.google && google.script) && !!navigator.mediaDevices &&
+    !(document.featurePolicy && !document.featurePolicy.allowsFeature('camera'));
+  const SELFIE_MAX_AGE = 3 * 6e4;   // ภาพต้องเพิ่งถ่าย (กันเลือกภาพเก่าจากคลัง)
+  const photoToCanvas = (file) => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const r = Math.min(1, 640 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); resolve(c);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('อ่านภาพไม่สำเร็จ ลองถ่ายใหม่')); };
+    img.src = url;
+  });
+
   function scanFlow(task, mode, done) {
     const me = S.currentUser();
     const ref = S.faceRef(me.id);
@@ -81,13 +98,14 @@
       if (!inside && !w.allowOutside) { step('stGps', 'bad'); info(`${U.icon('alert')}<span>คุณอยู่นอกพื้นที่ศูนย์กีฬา (ห่าง ${dist.toLocaleString()} ม. เกินรัศมี ${w.geo.radius} ม.) ไม่สามารถลงเวลาได้</span>`, 'warn'); retryBtn(); return; }
       step('stGps', inside ? 'on' : 'warn');
       // 2) กล้อง + ใบหน้า
+      const vid = U.$('#vid', modalEl);
       step('stFace', 'cur');
       info(`${U.icon('user')}<span>${inside ? `อยู่ในพื้นที่ (ห่าง ${dist} ม.)` : `<b>นอกพื้นที่</b> ห่าง ${dist.toLocaleString()} ม. — จะบันทึกพร้อมหมายเหตุ`} · เปิดกล้อง…</span>`, inside ? 'good' : 'warn');
+      if (!liveCamera()) return selfie();
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
       } catch (e) { step('stFace', 'bad'); info(`${U.icon('alert')}<span>เปิดกล้องไม่ได้ — อนุญาตการใช้กล้องให้เว็บไซต์นี้แล้วลองใหม่</span>`, 'warn'); retryBtn(); return; }
       if (closed) return stop();
-      const vid = U.$('#vid', modalEl);
       vid.srcObject = stream; await vid.play().catch(() => {});
       U.$('#cam', modalEl).classList.add('on');
       camMsg('กำลังโหลดระบบจดจำใบหน้า…');
@@ -126,20 +144,53 @@
         } finally { busy = false; }
       }, 350);
 
+      /* ถ่ายเซลฟีด้วยแอปกล้องของเครื่อง → เทียบใบหน้าจากภาพ (ปุ่มเป็น label เพื่อให้มือถือเปิดกล้องได้เสมอ) */
+      function selfie(msg) {
+        info(msg || `${U.icon('image')}<span>${inside ? `อยู่ในพื้นที่ (ห่าง ${dist} ม.)` : `<b>นอกพื้นที่</b> ห่าง ${dist.toLocaleString()} ม.`} · แตะปุ่มด้านล่างเพื่อเปิดกล้อง ถ่ายหน้าตรง เห็นใบหน้าชัด ไม่ใส่หมวกหรือหน้ากาก</span>`, msg ? 'warn' : inside ? 'good' : 'warn');
+        U.$('#scanActions', modalEl).innerHTML = `<label class="btn btn-block" id="selfieBtn">${U.icon('image')} ${msg ? 'ถ่ายใหม่' : 'ถ่ายรูปใบหน้า'}<input type="file" id="selfieFile" accept="image/*" capture="user" hidden></label>`;
+        U.$('#selfieFile', modalEl).onchange = async (e) => {
+          const f = e.target.files[0]; if (!f) return;
+          const again = (t) => selfie(`${U.icon('alert')}<span>${t}</span>`);
+          if (Date.now() - f.lastModified > SELFIE_MAX_AGE) return again('ภาพนี้ไม่ได้เพิ่งถ่าย — กรุณาถ่ายรูปใหม่ตอนนี้');
+          U.$('#scanActions', modalEl).innerHTML = '';
+          info(`${U.icon('user')}<span>กำลังตรวจใบหน้า…</span>`);
+          let shot;
+          try { shot = await photoToCanvas(f); } catch (err) { return again(err.message); }
+          if (closed) return;
+          const cam = U.$('#cam', modalEl);
+          cam.classList.add('on'); cam.innerHTML = `<img src="${shot.toDataURL('image/jpeg', 0.7)}" alt="ภาพขณะลงเวลา">`;
+          const toAdmin = (t, desc) => {
+            again(t);
+            U.$('#scanActions', modalEl).insertAdjacentHTML('beforeend', '<button class="btn btn-ghost btn-block" id="manual">ส่งให้แอดมินตรวจ</button>');
+            U.$('#manual', modalEl).onclick = () => finish(desc, true, shot);
+          };
+          let det;
+          try {
+            await loadFace();
+            det = await faceapi.detectSingleFace(shot, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 })).withFaceLandmarks(true).withFaceDescriptor();
+          } catch (err) { if (!closed) toAdmin('โหลดระบบจดจำใบหน้าไม่ได้ — ถ่ายใหม่ หรือส่งภาพให้แอดมินตรวจ', null); return; }
+          if (closed) return;
+          if (!det) return again('ไม่พบใบหน้าในภาพ — ถ่ายหน้าตรงในที่แสงสว่าง');
+          const desc = Array.from(det.descriptor);
+          if (ref && faceapi.euclideanDistance(desc, ref.descriptor) >= w.faceThreshold) return toAdmin('ใบหน้าไม่ตรงกับที่ลงทะเบียนไว้', desc);
+          finish(desc, false, shot);
+        };
+      }
+
       /* ส่ง descriptor + พิกัด + ภาพ ให้ CORE ตัดสิน (เวลา ระยะห่าง และผลเทียบใบหน้าคำนวณซ้ำที่ server) */
-      function finish(descriptor, manual) {
+      function finish(descriptor, manual, shot) {
         clearInterval(timer);
         const c = document.createElement('canvas');
-        const vw = vid.videoWidth || 640, vh = vid.videoHeight || 480, sc = 320 / vw;
+        const src = shot || vid, vw = shot ? shot.width : vid.videoWidth || 640, vh = shot ? shot.height : vid.videoHeight || 480, sc = 320 / vw;
         c.width = 320; c.height = Math.round(vh * sc);
-        const ctx = c.getContext('2d'); ctx.translate(c.width, 0); ctx.scale(-1, 1); ctx.drawImage(vid, 0, 0, c.width, c.height);
+        const ctx = c.getContext('2d'); if (!shot) { ctx.translate(c.width, 0); ctx.scale(-1, 1); } ctx.drawImage(src, 0, 0, c.width, c.height);
         const photo = c.toDataURL('image/jpeg', 0.6);
         stop(); // ปิดกล้องทันที
         U.$('#cam', modalEl).classList.remove('on');
         U.$('#cam', modalEl).innerHTML = `<img src="${photo}" alt="ภาพขณะลงเวลา">`;
         step('stSave', 'cur');
         try {
-          const scan = { lat: gps.lat, lng: gps.lng, acc: gps.acc, descriptor: descriptor ? Array.from(descriptor) : null, manual: !!manual, photo };
+          const scan = { lat: gps.lat, lng: gps.lng, acc: gps.acc, descriptor: descriptor ? Array.from(descriptor) : null, manual: !!manual, via: shot ? 'selfie' : 'live', photo };
           const rec = mode === 'in' ? S.checkIn(task.ref, scan) : S.checkOut(task.ref, scan);
           const res = mode === 'in' ? rec.in : rec.out, face = res.face;
           step('stFace', face.matched === true ? 'on' : 'warn');
@@ -397,11 +448,19 @@
     body.innerHTML = `<div class="table-wrap"><table class="table">
       <thead><tr><th>วันที่</th><th>งาน / สถานที่</th><th>เข้างาน</th><th>ออกงาน</th><th>รวม</th><th>สถานะ</th></tr></thead>
       <tbody>${recs.map(r => `<tr><td>${thShort(r.date)}</td><td>${U.esc(r.kind === 'job' ? r.title : T.locName(r.location))}<span class="sub">${posTh(r.kind === 'job' ? 'job' : r.position)}</span></td>
-        <td>${T.timeOf(r.in.ts)}</td><td>${r.out ? T.timeOf(r.out.ts) : '-'}</td><td>${r.out ? dur(recMinutes(r)) : '-'}</td><td>${lateBadge(r)} ${r.in.inside === false ? '<span class="badge tone-warn">นอกพื้นที่</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ยังไม่มีประวัติ</td></tr>'}</tbody></table></div>`;
+        <td>${T.timeOf(r.in.ts)}</td><td>${r.out ? T.timeOf(r.out.ts) : '-'}</td><td>${r.out ? dur(recMinutes(r)) : '-'}</td><td>${lateBadge(r)} ${r.in.inside === false ? '<span class="badge tone-warn">นอกพื้นที่</span>' : ''} ${myReviewBadge(r)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ยังไม่มีประวัติ</td></tr>'}</tbody></table></div>`;
+  }
+
+  /* นิสิตเห็นผลตรวจภาพของตัวเอง (ไม่ผ่าน + เหตุผล / รอตรวจ) */
+  function myReviewBadge(r) {
+    const parts = [r.in, r.out].filter(Boolean), st = parts.map(x => S.scanState(x));
+    const bad = parts.find(x => S.scanState(x) === 'rejected');
+    if (bad) return `<span class="badge tone-bad" title="${U.esc(bad.review.note)}">ภาพไม่ผ่านการตรวจ</span><span class="sub">${U.esc(bad.review.note)}</span>`;
+    return st.includes('pending') ? '<span class="badge tone-warn">รอแอดมินตรวจภาพ</span>' : '';
   }
 
   function notifList(list) {
-    const ico = { shift: 'calendar', job: 'megaphone', roster: 'calendar', cert: 'award', exit: 'logout' };
+    const ico = { shift: 'calendar', job: 'megaphone', roster: 'calendar', cert: 'award', exit: 'logout', attendance: 'clock' };
     return list.map(n => `<a class="notif ${n.read ? '' : 'unread'}" href="${n.link || '#'}"><span class="pos-ico">${U.icon(ico[n.kind] || 'bell')}</span><span><b>${U.esc(n.title)}</b><small>${U.esc(n.body).replace(/\n/g, '<br>')}</small><small class="muted">${U.fmtDateTime(n.ts)}</small></span></a>`).join('')
       || `<div class="empty">${U.icon('bell')}<p>ยังไม่มีการแจ้งเตือน</p></div>`;
   }
@@ -718,23 +777,28 @@
   let attF = null;
   function adminAttendance(main) {
     const today = T.dateKey();
-    attF ||= { from: T.dateKey(Date.now() - 5 * 864e5), to: today, pos: '' };
-    const recs = S.attendance().filter(r => r.date >= attF.from && r.date <= attF.to && (!attF.pos || r.position === attF.pos)).sort((a, b) => b.in.ts - a.in.ts);
-    const late = recs.filter(r => S.lateMinutes(r)).length, outside = recs.filter(r => r.in.inside === false || r.out?.inside === false).length;
-    const review = recs.filter(r => r.in.face?.matched !== true || (r.out && r.out.face?.matched !== true)).length;
+    attF ||= { from: T.dateKey(Date.now() - 5 * 864e5), to: today, pos: '', st: '' };
+    const inRange = S.attendance().filter(r => r.date >= attF.from && r.date <= attF.to && (!attF.pos || r.position === attF.pos)).sort((a, b) => b.in.ts - a.in.ts);
+    const scans = inRange.flatMap(r => ['in', 'out'].filter(k => r[k]).map(part => ({ rec: r, part, x: r[part], st: S.scanState(r[part]) })));
+    const pend = scans.filter(q => q.st === 'pending'), auto = scans.filter(q => q.st === 'auto' && q.x.photo);
+    const recs = attF.st ? inRange.filter(r => scans.some(q => q.rec === r && q.st === attF.st)) : inRange;
+    const late = inRange.filter(r => S.lateMinutes(r)).length, outside = inRange.filter(r => r.in.inside === false || r.out?.inside === false).length;
+    const checked = scans.filter(q => q.x.review).length, rejected = scans.filter(q => q.st === 'rejected').length;
     main.innerHTML = `
       <div class="admin-head"><div><h2>ลงเวลาปฏิบัติงาน</h2><span class="muted small">บันทึกจากการสแกนใบหน้า + GPS ของนิสิตช่วยงาน</span></div>
-        <button class="btn" id="xlsxBtn">${U.icon('download')} ส่งออกใบลงเวลา (Excel)</button></div>
+        <div class="flex"><button class="btn ${pend.length ? '' : 'btn-ghost'}" id="revBtn" ${pend.length ? '' : 'disabled'}>${U.icon('eye')} ตรวจภาพที่ค้าง (${pend.length})</button><button class="btn btn-soft" id="sampleBtn" ${auto.length ? '' : 'disabled'}>${U.icon('shield')} สุ่มตรวจ</button><button class="btn btn-ghost" id="xlsxBtn">${U.icon('download')} ส่งออกใบลงเวลา (Excel)</button></div></div>
       <div class="toolbar">
         <label class="field-inline">ตั้งแต่<input class="input" type="date" id="af" value="${attF.from}"></label>
         <label class="field-inline">ถึง<input class="input" type="date" id="at" value="${attF.to}"></label>
         <select class="input" id="ap"><option value="">ทุกฝ่าย</option>${POSITIONS.map(p => `<option value="${p.id}" ${attF.pos === p.id ? 'selected' : ''}>${p.th}</option>`).concat(`<option value="job" ${attF.pos === 'job' ? 'selected' : ''}>งานเพิ่มเติม</option>`).join('')}</select>
+        <select class="input" id="ast"><option value="">ทุกสถานะการตรวจ</option>${[['pending', 'รอตรวจภาพ'], ['rejected', 'ไม่ผ่านการตรวจ'], ['approved', 'แอดมินตรวจผ่าน'], ['auto', 'ผ่านอัตโนมัติ (ยังไม่สุ่มตรวจ)']].map(([v, t]) => `<option value="${v}" ${attF.st === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       </div>
       <div class="kpis">
-        <div class="kpi"><div class="label">${U.icon('checkc')}รายการลงเวลา</div><div class="value">${recs.length}</div><div class="delta">${new Set(recs.map(r => r.userId)).size} คน</div></div>
+        <div class="kpi"><div class="label">${U.icon('checkc')}รายการลงเวลา</div><div class="value">${inRange.length}</div><div class="delta">${new Set(inRange.map(r => r.userId)).size} คน</div></div>
         <div class="kpi"><div class="label">${U.icon('clock')}มาสาย</div><div class="value">${late}</div><div class="delta">หลัง ${S.work.lateAfter} น.</div></div>
         <div class="kpi"><div class="label">${U.icon('globe')}นอกพื้นที่</div><div class="value">${outside}</div><div class="delta">รัศมี ${S.work.geo.radius} ม.</div></div>
-        <div class="kpi"><div class="label">${U.icon('eye')}ต้องตรวจใบหน้า</div><div class="value">${review}</div><div class="delta">สแกนไม่ผ่าน/ถ่ายภาพเอง</div></div>
+        <div class="kpi"><div class="label">${U.icon('eye')}รอตรวจภาพ</div><div class="value">${pend.length}</div><div class="delta">ใบหน้าไม่ตรง/ส่งภาพเอง/ลงทะเบียนใหม่</div></div>
+        <div class="kpi"><div class="label">${U.icon('shield')}ตรวจแล้ว</div><div class="value">${checked}<small> / ${scans.length}</small></div><div class="delta">${rejected ? `ไม่ผ่าน ${rejected} ครั้ง` : 'ไม่มีรายการไม่ผ่าน'}</div></div>
       </div>
       <div class="table-wrap"><table class="table">
         <thead><tr><th>วันที่</th><th>นิสิต</th><th>งาน / สถานที่</th><th>เข้างาน</th><th>ออกงาน</th><th>รวม</th><th>ตรวจสอบ</th></tr></thead>
@@ -742,17 +806,72 @@
           <td>${thShort(r.date)}</td>
           <td><b>${U.esc(fullName(r.userId))}</b><span class="sub">${posTh(r.kind === 'job' ? 'job' : r.position)}</span></td>
           <td>${U.esc(r.kind === 'job' ? r.title : T.locName(r.location))}</td>
-          <td>${scanCell(r.in, r)}</td><td>${r.out ? scanCell(r.out) : '<span class="muted">ยังไม่ออก</span>'}</td>
+          <td>${scanCell(r.in, r)}</td><td>${r.out ? scanCell(r.out, null, 'out', r) : '<span class="muted">ยังไม่ออก</span>'}</td>
           <td>${r.out ? dur(recMinutes(r)) : '-'}</td>
-          <td>${[r.in, r.out].filter(Boolean).map(x => x.face?.matched === true ? '' : x.face?.manual ? '<span class="badge tone-warn">ถ่ายภาพเอง</span>' : '<span class="badge tone-bad">ใบหน้าไม่ตรง</span>').join(' ') || '<span class="badge tone-good">ผ่าน</span>'}</td>
+          <td>${reviewBadges(r)}</td>
         </tr>`).join('') || '<tr><td colspan="7" class="muted">ไม่มีข้อมูลในช่วงนี้</td></tr>'}</tbody></table></div>`;
-    const reload = () => { attF = { from: U.$('#af').value, to: U.$('#at').value, pos: U.$('#ap').value }; adminAttendance(main); };
-    ['#af', '#at', '#ap'].forEach(s => U.$(s).onchange = reload);
-    main.querySelector('tbody').onclick = (e) => { const p = e.target.closest('[data-photo]'); if (p) U.modal(`<div class="flex between mb-2"><b>ภาพขณะลงเวลา</b><button class="btn btn-ghost btn-icon btn-sm" data-close>${U.icon('x')}</button></div><img ${U.fsrc(p.dataset.photo)} alt="" style="width:100%;max-width:420px">`); };
+    const reload = () => { attF = { from: U.$('#af').value, to: U.$('#at').value, pos: U.$('#ap').value, st: U.$('#ast').value }; adminAttendance(main); };
+    ['#af', '#at', '#ap', '#ast'].forEach(s => U.$(s).onchange = reload);
+    const again = () => adminAttendance(main);
+    main.querySelector('tbody').onclick = (e) => {
+      const p = e.target.closest('[data-rev]'); if (!p) return;
+      const q = scans.find(q => q.rec.id === p.dataset.rev && q.part === p.dataset.part); if (q) reviewQueue([q], again, 'ภาพขณะลงเวลา');
+    };
+    U.$('#revBtn').onclick = () => reviewQueue(pend, again, 'ตรวจภาพที่ค้าง');
+    U.$('#sampleBtn').onclick = () => {
+      const n = Math.min(auto.length, Math.max(5, Math.ceil(auto.length * 0.1)));
+      const pick = auto.slice().sort(() => Math.random() - 0.5).slice(0, n);
+      reviewQueue(pick, again, `สุ่มตรวจ ${n} จาก ${auto.length} ภาพ`);
+    };
     U.$('#xlsxBtn').onclick = () => exportDialog();
   }
-  const scanCell = (x, rec) => `<span class="scan-cell">${x.photo ? `<img ${U.fsrc(x.photo)} data-photo="${U.esc(x.photo)}" alt="" title="ดูภาพ">` : `<span class="ph-mini">${U.icon('user')}</span>`}<span><b>${T.timeOf(x.ts)}</b>${rec ? lateBadge(rec) : ''}<small class="${x.inside === false ? 'warn-text' : 'muted'}">${x.inside === false ? 'นอกพื้นที่ ' : ''}${x.dist != null ? x.dist.toLocaleString() + ' ม.' : ''}</small></span></span>`;
+  const scanCell = (x, rec, part = 'in', r = rec) => `<span class="scan-cell">${x.photo ? `<img ${U.fsrc(x.photo)} data-rev="${r.id}" data-part="${part}" alt="" title="ดูและตรวจภาพ">` : `<span class="ph-mini">${U.icon('user')}</span>`}<span><b>${T.timeOf(x.ts)}</b>${rec ? lateBadge(rec) : ''}<small class="${x.inside === false ? 'warn-text' : 'muted'}">${x.inside === false ? 'นอกพื้นที่ ' : ''}${x.dist != null ? x.dist.toLocaleString() + ' ม.' : ''}</small></span></span>`;
 
+  const ST_BADGE = { pending: '<span class="badge tone-warn">รอตรวจ</span>', rejected: '<span class="badge tone-bad">ไม่ผ่าน</span>', approved: '<span class="badge tone-good">ตรวจแล้ว ✓</span>', auto: '<span class="badge tone-good">ผ่าน</span>' };
+  function reviewBadges(r) {
+    const parts = [['in', 'เข้า'], ['out', 'ออก']].filter(([k]) => r[k]);
+    const sts = parts.map(([k]) => S.scanState(r[k]));
+    const via = parts.some(([k]) => r[k].via === 'selfie') ? '<span class="badge tone-neutral" title="ถ่ายด้วยแอปกล้อง ไม่ใช่กล้องสด">เซลฟี</span>' : '';
+    const body = sts.every(x => x === sts[0]) ? ST_BADGE[sts[0]] : parts.map(([, t], i) => `<span class="sub">${t}: ${ST_BADGE[sts[i]]}</span>`).join('');
+    return body + ' ' + via;
+  }
+  const REJECT_REASONS = ['ไม่ใช่นิสิตเจ้าของบัญชี', 'ถ่ายจากรูปภาพหรือหน้าจออื่น', 'มองไม่เห็นใบหน้าชัดเจน', 'ไม่ได้อยู่ที่จุดปฏิบัติงาน'];
+  /* คิวตรวจภาพ: ใบหน้าอ้างอิง เทียบภาพลงเวลา → ผ่าน / ไม่ผ่าน (ต้องระบุเหตุผล) แล้วไปภาพถัดไป */
+  function reviewQueue(list, onDone, heading) {
+    let i = 0, changed = false;
+    const m = U.modal('<div id="rq"></div>');
+    const end = () => { m.remove(); if (changed) onDone(); };
+    m.addEventListener('click', e => { if (e.target === m || e.target.closest('[data-close]')) { e.stopPropagation(); end(); } }, true);
+    const show = () => {
+      const el = U.$('#rq', m);
+      if (i >= list.length) {
+        el.innerHTML = `<div class="empty">${U.icon('checkc')}<p><b>ตรวจครบ ${list.length} ภาพแล้ว</b></p><button class="btn" data-close>ปิด</button></div>`; return;
+      }
+      const { rec, part } = list[i], x = rec[part], ref = S.faceRef(rec.userId), st = S.scanState(x);
+      const why = x.face?.enrolled ? 'ลงทะเบียนใบหน้าครั้งแรก — ตรวจว่าเป็นเจ้าของบัญชีจริง' : x.face?.matched === false ? `ใบหน้าไม่ตรงกับที่ลงทะเบียน (ความต่าง ${x.face.distance})` : x.face?.matched == null ? 'นิสิตส่งภาพให้แอดมินตรวจเอง' : `ระบบตรวจผ่าน (ความต่าง ${x.face.distance ?? '-'})`;
+      el.innerHTML = `<div class="flex between mb-2"><div><b>${U.esc(heading)}</b> <span class="muted small">${list.length > 1 ? `ภาพที่ ${i + 1} / ${list.length}` : ''}</span></div><button class="btn btn-ghost btn-icon btn-sm" data-close aria-label="ปิด">${U.icon('x')}</button></div>
+        <p class="mb-2"><b>${U.esc(fullName(rec.userId))}</b> · ${part === 'in' ? 'เข้างาน' : 'ออกงาน'} ${thShort(rec.date)} ${T.timeOf(x.ts)} น.<span class="sub">${U.esc(rec.kind === 'job' ? rec.title : T.locName(rec.location))} · ${x.inside === false ? '<span class="warn-text">นอกพื้นที่ ' + (x.dist ?? '-').toLocaleString() + ' ม.</span>' : 'ในพื้นที่ ' + (x.dist ?? '-') + ' ม.'} · ${x.via === 'selfie' ? 'ถ่ายเซลฟี' : x.via === 'live' ? 'กล้องสด' : 'ไม่ระบุวิธี'}</span></p>
+        <div class="rev-pair">
+          <figure>${ref?.photo && !x.face?.enrolled ? `<img ${U.fsrc(ref.photo)} alt="">` : `<span class="ph-mini">${U.icon('user')}</span>`}<figcaption>ใบหน้าที่ลงทะเบียน${x.face?.enrolled ? ' (ภาพนี้คือครั้งแรก)' : ref ? '' : ' (ยังไม่มี)'}</figcaption></figure>
+          <figure>${x.photo ? `<img ${U.fsrc(x.photo)} alt="">` : `<span class="ph-mini">${U.icon('user')}</span>`}<figcaption>ภาพขณะลงเวลา</figcaption></figure>
+        </div>
+        <div class="notice tone-${st === 'pending' ? 'warn' : 'neutral'} small mt-2">${U.icon('eye')}<span>${why}${x.review ? `<br>ตรวจแล้ว: <b>${x.review.ok ? 'ผ่าน' : 'ไม่ผ่าน'}</b>${x.review.note ? ' — ' + U.esc(x.review.note) : ''} (${U.esc(fullName(x.review.by))}, ${U.fmtDateTime(x.review.ts)})` : ''}</span></div>
+        <div class="checklist small muted mt-2">ดูว่า: เป็นคนเดียวกัน · ถ่ายจริงไม่ใช่ถ่ายจากรูป/จออื่น (ขอบจอ แสงสะท้อน ภาพเบลอเป็นลายเส้น) · ฉากหลังเป็นศูนย์กีฬา</div>
+        <div id="rqBad" hidden class="mt-2"><div class="chips">${REJECT_REASONS.map(t => `<button class="chip" type="button" data-reason="${t}">${t}</button>`).join('')}</div>
+          <input class="input mt-2" id="rqNote" maxlength="200" placeholder="เหตุผลที่ไม่ผ่าน (นิสิตจะเห็นข้อความนี้)"><button class="btn btn-block mt-2" id="rqReject">ยืนยันไม่ผ่าน และแจ้งนิสิต</button></div>
+        <div class="flex mt-2" id="rqAct"><button class="btn btn-ghost" id="rqNo">${U.icon('x')} ไม่ผ่าน</button><button class="btn" id="rqOk">${U.icon('check')} ผ่าน</button>${list.length > 1 ? '<button class="btn btn-ghost" id="rqSkip">ข้าม</button>' : ''}</div>`;
+      const next = () => { i++; show(); };
+      const save = (ok, note) => { try { S.reviewScan(rec.id, part, ok, note); changed = true; U.toast(ok ? 'บันทึก: ผ่าน' : 'บันทึก: ไม่ผ่าน — แจ้งนิสิตแล้ว'); next(); } catch (e) { U.toast(e.message, true); } };
+      U.$('#rqOk', el).onclick = () => save(true, '');
+      if (U.$('#rqSkip', el)) U.$('#rqSkip', el).onclick = next;
+      U.$('#rqNo', el).onclick = () => { U.$('#rqBad', el).hidden = false; U.$('#rqAct', el).hidden = true; U.$('#rqNote', el).focus(); };
+      U.$('#rqBad', el).onclick = (e) => { const c = e.target.closest('[data-reason]'); if (c) U.$('#rqNote', el).value = c.dataset.reason; };
+      U.$('#rqReject', el).onclick = () => { const n = U.$('#rqNote', el).value.trim(); if (!n) return U.toast('เลือกหรือพิมพ์เหตุผล', true); save(false, n); };
+    };
+    show();
+  }
+
+  const xlScan = (x) => ({ rejected: 'ไม่ผ่านการตรวจ', pending: 'รอตรวจภาพ' })[S.scanState(x)] || 'สแกนหน้า ✓';
   function exportDialog() {
     const m = U.modal(`<div class="flex between mb-2"><h3 class="mb-0">ส่งออกใบลงเวลาปฏิบัติงาน</h3><button class="btn btn-ghost btn-icon btn-sm" data-close>${U.icon('x')}</button></div>
       <form id="xf">
@@ -830,15 +949,19 @@
           const late = rec ? S.lateMinutes(rec) : 0;
           const absent = p && !rec && d < today;
           r.values = [i + 1, p ? fullName(p.userId) + (pos === 'job' && rec ? ` (${rec.title})` : '') : '',
-            rec ? 'สแกนหน้า ✓' : '', rec ? T.timeOf(rec.in.ts) : (absent ? 'ขาดงาน' : ''),
-            rec?.out ? 'สแกนหน้า ✓' : '', rec?.out ? T.timeOf(rec.out.ts) : '',
+            rec ? xlScan(rec.in) : '', rec ? T.timeOf(rec.in.ts) : (absent ? 'ขาดงาน' : ''),
+            rec?.out ? xlScan(rec.out) : '', rec?.out ? T.timeOf(rec.out.ts) : '',
             rec?.out ? dur(recMinutes(rec)) : '', null];
           r.height = 20;
           for (let c = 1; c <= 8; c++) {
             const cell = r.getCell(c);
             cell.border = box; cell.font = font(); cell.alignment = { horizontal: c === 2 ? 'left' : 'center', vertical: 'middle' };
           }
-          [3, 5].forEach(c => { r.getCell(c).font = font({ size: 11, color: { argb: 'FF0F8F66' } }); });
+          [[3, rec?.in], [5, rec?.out]].forEach(([c, x]) => {
+            const st = x ? S.scanState(x) : null;
+            r.getCell(c).font = font({ size: 11, color: { argb: st === 'rejected' ? 'FFC00000' : st === 'pending' ? 'FFB45309' : 'FF0F8F66' } });
+            if (st === 'rejected') r.getCell(c).note = 'ไม่ผ่าน: ' + x.review.note;
+          });
           if (late) { r.getCell(4).font = font({ color: { argb: 'FFC00000' }, bold: true }); r.getCell(4).note = `มาสาย ${late} นาที`; }
           if (absent) r.getCell(4).font = font({ color: { argb: 'FFC00000' } });
           if (rec && (rec.in.inside === false)) r.getCell(4).note = (r.getCell(4).note ? r.getCell(4).note + ' / ' : '') + `นอกพื้นที่ ${rec.in.dist} ม.`;

@@ -1,12 +1,14 @@
 /* ติดตั้งเป็นแอปบนมือถือ (PWA)
    - แอป (window.APP_PWA ตั้งโดย scripts/build-app.mjs): service worker + ติดตั้งในคลิกเดียว (Android/คอมพิวเตอร์) + สอนติดตั้งทีละขั้น
-   - ระบบจริงที่เปิดผ่านลิงก์ Apps Script: ติดตั้งจากลิงก์นั้นไม่ได้ → พาไปเปิดลิงก์แอป (CONFIG.APP_URL)
+   - ระบบจริงบน Apps Script: ติดตั้งเป็นแอปเต็มจอไม่ได้ → สอนเพิ่มทางลัด (ไอคอน) บนหน้าจอหลัก ด้วยลิงก์ CONFIG.APP_URL
    - โหมดสาธิต (mockup): ปิดทั้งหมด
    ทางเข้า: ป๊อปอัปสอนติดตั้งหลังเข้าสู่ระบบ (ครั้งละ 1 ครั้งต่อการเข้าระบบ), เมนู (มือถือ) → "ติดตั้งแอปบนมือถือ",
             หน้าเข้าสู่ระบบ, แถบแนะนำด้านล่าง (ยังไม่เข้าระบบ), ปุ่มบนแถบด้านบน (คอมพิวเตอร์), หน้า #/install */
 (function () {
   const PWA = !!window.APP_PWA;
-  const ON = PWA || (CONFIG.BACKEND === 'gas' && !!CONFIG.APP_URL);
+  /* หน้า Apps Script เมื่อ CONFIG.APP_URL ชี้ไปแอปบนเว็บอื่น (GitHub Pages) → แนะนำให้ย้ายไปใช้แอปนั้นแทนการสอนเพิ่มทางลัด */
+  const NEW_APP = !PWA && CONFIG.BACKEND === 'gas' && /^https:\/\/(?!script\.google\.com)/.test(CONFIG.APP_URL || '') ? CONFIG.APP_URL : '';
+  const ON = PWA || (CONFIG.BACKEND === 'gas' && !!CONFIG.APP_URL && !NEW_APP);
   const U = window.UI;
   const ua = navigator.userAgent;
   const P = {
@@ -25,12 +27,15 @@
   const BANNER_KEY = 'ssc-install-hint', NEVER_KEY = 'ssc-install-never';
   const chrome = () => U.renderChrome('/' + (location.hash.split('/')[1] || ''));
   const appLink = () => PWA ? location.href.split('#')[0].replace(/[?&]openExternalBrowser=1/, '') : CONFIG.APP_URL;
-  const iconSrc = (PWA ? '' : CONFIG.APP_URL) + 'assets/images/app-icon-192.png';
+  const iconSrc = 'assets/images/app-icon-192.png';
+  const HOST = PWA ? location.host : 'script.google.com';
+  const ACT = PWA ? 'ติดตั้งแอป' : 'เพิ่มไอคอนบนหน้าจอหลัก';
   let prompt = null;
   /* iPhone/iPad ติดตั้งได้ทางเดียวคือ Safari → ไม่ใช้ปุ่มติดตั้งในคลิกเดียว */
   const canPrompt = () => !!prompt && !P.ios;
 
-  window.AppInstall = { show: () => ON && !standalone(), platform: P };
+  window.AppInstall = { show: () => ON && !standalone(), platform: P, label: PWA ? 'ติดตั้งแอปบนมือถือ' : ACT };
+  if (NEW_APP) return moveToNewApp();
   if (!ON) return;
 
   /* เปิดจาก LINE: ให้ LINE เปิดลิงก์ในเบราว์เซอร์ของเครื่อง (ติดตั้งแอปในเบราว์เซอร์ของ LINE ไม่ได้) */
@@ -78,9 +83,9 @@
     iosSheet: phone(`<div class="ph-sheet"><div class="ph-row">คัดลอก</div><div class="ph-row">เพิ่มบุ๊กมาร์ก</div>${hl(`<div class="ph-row">เพิ่มไปยังหน้าจอหลัก <b class="ph-ic">${PLUS}</b></div>`)}<div class="ph-row">พิมพ์</div></div>`),
     iosAdd: phone(`<div class="ph-bar top"><span class="ph-link">ยกเลิก</span><b>เพิ่มไปยังหน้าจอหลัก</b>${hl('<span class="ph-link b">เพิ่ม</span>')}</div><div class="ph-app"><img src="${iconSrc}" alt=""><span>นิสิตช่วยงาน SSC</span></div>`),
     // Android Chrome
-    andMenu: phone(`<div class="ph-bar top"><span class="ph-url">tanatph.github.io</span>${hl('<b class="ph-dots">⋮</b>')}</div><div class="ph-page">${lines}</div>`),
-    andList: phone(`<div class="ph-bar top"><span class="ph-url">tanatph.github.io</span><b class="ph-dots">⋮</b></div><div class="ph-menu"><div class="ph-row">แท็บใหม่</div><div class="ph-row">ประวัติ</div><div class="ph-row">ดาวน์โหลด</div>${hl('<div class="ph-row">ติดตั้งแอป / เพิ่มลงในหน้าจอหลัก</div>')}<div class="ph-row">แชร์…</div></div>`),
-    andDialog: phone(`<div class="ph-page dim">${lines}</div><div class="ph-dialog"><b>ติดตั้งแอป</b><div class="ph-app sm"><img src="${iconSrc}" alt=""><span>นิสิตช่วยงาน SSC</span></div><div class="ph-btns"><span>ยกเลิก</span>${hl('<span class="b">ติดตั้ง</span>')}</div></div>`),
+    andMenu: phone(`<div class="ph-bar top"><span class="ph-url">${HOST}</span>${hl('<b class="ph-dots">⋮</b>')}</div><div class="ph-page">${lines}</div>`),
+    andList: phone(`<div class="ph-bar top"><span class="ph-url">${HOST}</span><b class="ph-dots">⋮</b></div><div class="ph-menu"><div class="ph-row">แท็บใหม่</div><div class="ph-row">ประวัติ</div><div class="ph-row">ดาวน์โหลด</div>${hl(`<div class="ph-row">${PWA ? 'ติดตั้งแอป / ' : ''}เพิ่มลงในหน้าจอหลัก</div>`)}<div class="ph-row">แชร์…</div></div>`),
+    andDialog: phone(`<div class="ph-page dim">${lines}</div><div class="ph-dialog"><b>${PWA ? 'ติดตั้งแอป' : 'เพิ่มลงในหน้าจอหลัก'}</b><div class="ph-app sm"><img src="${iconSrc}" alt=""><span>นิสิตช่วยงาน SSC</span></div><div class="ph-btns"><span>ยกเลิก</span>${hl(`<span class="b">${PWA ? 'ติดตั้ง' : 'เพิ่ม'}</span>`)}</div></div>`),
     // Samsung Internet
     samMenu: phone(`<div class="ph-page">${lines}</div><div class="ph-bar bottom"><span>‹</span><span>›</span><span>⌂</span><span>▢</span>${hl('<b>☰</b>')}</div>`),
     samList: phone(`<div class="ph-menu up"><div class="ph-row">บุ๊กมาร์ก</div>${hl('<div class="ph-row">เพิ่มหน้าลงใน…</div>')}<div class="ph-row">ประวัติ</div></div>`),
@@ -91,23 +96,27 @@
     // คัดลอกลิงก์ไปเปิด Safari
     copySafari: phone(`<div class="ph-bar top">${hl('<span class="ph-url wide">แตะช่องที่อยู่ → วางลิงก์</span>')}</div><div class="ph-page"><div class="ph-safari">Safari</div>${lines}</div>`),
     // คอมพิวเตอร์
-    desk: phone(`<div class="ph-bar top"><span class="ph-url">tanatph.github.io/ssc-…</span>${hl(`<b class="ph-ic">${PLUS}</b>`)}</div><div class="ph-page">${lines}</div>`, 'wide'),
+    desk: phone(`<div class="ph-bar top"><span class="ph-url">${HOST}</span>${hl(`<b class="ph-ic">${PLUS}</b>`)}</div><div class="ph-page">${lines}</div>`, 'wide'),
     // เสร็จ: ไอคอนบนหน้าจอหลัก
     done: phone(`<div class="ph-home">${'<i></i>'.repeat(7)}${hl(`<span class="ph-app sm"><img src="${iconSrc}" alt=""><span>นิสิตช่วยงาน SSC</span></span>`)}${'<i></i>'.repeat(4)}</div>`, 'home')
   };
   const S = (title, text, art) => ({ title, text, art });
   /* ไอคอนไม่ขึ้นหน้าจอหลักทันทีเป็นเรื่องปกติ: Android สร้างแอปเบื้องหลัง ~10–60 วินาที และหลายรุ่นวางไว้ในหน้ารวมแอป */
   const WHERE = P.ios ? 'ไอคอนจะอยู่ <b>หน้าสุดท้าย</b> ของหน้าจอหลัก (ปัดไปทางซ้ายจนสุด) หรือค้นหาคำว่า “นิสิต” ได้'
+    : !PWA ? 'ไอคอนจะอยู่บน <b>หน้าจอหลัก</b> (อาจอยู่หน้าถัดไป ปัดซ้าย–ขวาดู)'
     : 'รอประมาณ <b>10–60 วินาที</b> ให้เครื่องสร้างแอปเสร็จ แล้วดูที่ <b>หน้ารวมแอป</b> (ปัดหน้าจอขึ้น) — Samsung/Xiaomi/Oppo/Vivo มักไม่วางบนหน้าจอหลักให้เอง กดค้างที่ไอคอนแล้วลากมาวางได้';
   /* Xiaomi / Redmi / POCO (MIUI, HyperOS): Chrome ไม่ได้รับสิทธิ์ "ทางลัดหน้าจอหลัก" โดยค่าเริ่มต้น → ติดตั้งแล้วไอคอนไม่ขึ้นเลย */
-  const XIAOMI = 'ตั้งค่า → แอป → จัดการแอป → <b>Chrome</b> → สิทธิ์อื่นๆ → <b>“ทางลัดหน้าจอหลัก”</b> → อนุญาต แล้วติดตั้งใหม่อีกครั้ง';
+  const XIAOMI = 'ตั้งค่า → แอป → จัดการแอป → <b>Chrome</b> → สิทธิ์อื่นๆ → <b>“ทางลัดหน้าจอหลัก”</b> → อนุญาต แล้วทำใหม่อีกครั้ง';
   const DONE = S('เสร็จแล้ว!', `หาไอคอน <b>นิสิตช่วยงาน SSC</b> — ${WHERE}${P.android ? `<br><small class="muted">Xiaomi / Redmi / POCO ถ้าไอคอนไม่ขึ้นเลย: ${XIAOMI}</small>` : ''}`, ART.done);
   const GUIDES = {
     iosSafari: ['iPhone / iPad (Safari)', [
       S('แตะปุ่ม “แชร์”', 'แตะปุ่มแชร์ (สี่เหลี่ยมมีลูกศรชี้ขึ้น) ที่แถบด้านล่างของ Safari — บน iPad อยู่มุมขวาบน', ART.iosShare),
       S('เลือก “เพิ่มไปยังหน้าจอหลัก”', 'เลื่อนรายการลงมา แล้วแตะ <b>“เพิ่มไปยังหน้าจอหลัก”</b> (Add to Home Screen)', ART.iosSheet),
       S('แตะ “เพิ่ม”', 'แตะ <b>“เพิ่ม”</b> ที่มุมขวาบน', ART.iosAdd)]],
-    android: ['Android (Chrome)', [
+    android: !PWA ? ['Android (Chrome)', [
+      S('แตะเมนู ⋮', 'แตะจุดสามจุด <b>⋮</b> ที่มุมขวาบนของ Chrome', ART.andMenu),
+      S('เลือก “เพิ่มลงในหน้าจอหลัก”', 'แตะ <b>“เพิ่มลงในหน้าจอหลัก”</b> — ถ้าขึ้นหน้าต่าง “ติดตั้งและสร้างทางลัด” ให้แตะ <b>“สร้างทางลัด”</b> (ข้อความ “ติดตั้งแอปนี้ไม่ได้” เป็นเรื่องปกติ ไม่ต้องกังวล)', ART.andList),
+      S('แตะ “เพิ่ม”', 'ตั้งชื่อได้ตามต้องการ แล้วแตะ <b>“เพิ่ม”</b>', ART.andDialog)]] : ['Android (Chrome)', [
       S('แตะเมนู ⋮', 'แตะจุดสามจุด <b>⋮</b> ที่มุมขวาบนของ Chrome', ART.andMenu),
       S('เลือก “ติดตั้งแอป”', 'แตะ <b>“ติดตั้งแอป”</b> หรือ <b>“เพิ่มลงในหน้าจอหลัก”</b>', ART.andList),
       S('แตะ “ติดตั้ง”', 'แตะ <b>“ติดตั้ง”</b> เพื่อยืนยัน', ART.andDialog)]],
@@ -121,9 +130,6 @@
   const mineKey = () => P.ios ? 'iosSafari' : P.samsung ? 'samsung' : P.android ? 'android' : 'desktop';
   /* ขั้นตอนสำหรับเครื่องนี้ (รวมขั้น "เปิดในเบราว์เซอร์ที่ถูกต้อง" ถ้าจำเป็น) */
   function plan() {
-    const link = appLink();
-    if (!PWA) return [S('เปิดลิงก์แอป', 'ลิงก์ที่เปิดอยู่ (Google Apps Script) ติดตั้งเป็นแอปไม่ได้ — แตะปุ่มด้านล่างเพื่อเปิดลิงก์แอป แล้วเข้าสู่ระบบอีกครั้ง ระบบจะสอนติดตั้งต่อในหน้านั้น',
-      `<a class="btn btn-block" href="${U.esc(link)}#/install" target="_blank" rel="noopener">${U.icon('download')} เปิดลิงก์แอป</a>`)];
     const pre = [];
     if (P.inApp) pre.push(S(`เปิดในเบราว์เซอร์`, `เบราว์เซอร์ใน ${U.esc(P.inApp)} ติดตั้งแอปไม่ได้ — แตะ <b>⋯</b> มุมขวาบน`, ART.inAppMenu),
       S(`เลือกเปิดใน ${P.ios ? 'Safari' : 'Chrome'}`, `แตะ <b>“เปิดในเบราว์เซอร์อื่น”</b> หรือ <b>“เปิดใน ${P.ios ? 'Safari' : 'Chrome'}”</b> แล้วทำขั้นตอนถัดไปในหน้านั้น`, ART.inAppOpen));
@@ -142,13 +148,13 @@
     const render = () => {
       const s = steps[i], last = i === steps.length - 1, oneClick = !manual && canPrompt() && i === 0 && !P.inApp && PWA;
       box.innerHTML = `
-        <div class="wz-head"><img src="${iconSrc}" alt=""><div><b>ติดตั้งแอปนิสิตช่วยงาน</b><small>${i + 1 < steps.length ? `ขั้นตอนที่ ${i + 1} จาก ${steps.length - 1}` : 'ติดตั้งเรียบร้อย'}</small></div>
+        <div class="wz-head"><img src="${iconSrc}" alt=""><div><b>${PWA ? 'ติดตั้งแอปนิสิตช่วยงาน' : ACT}</b><small>${i + 1 < steps.length ? `ขั้นตอนที่ ${i + 1} จาก ${steps.length - 1}` : 'เรียบร้อย'}</small></div>
           <button type="button" class="btn btn-ghost btn-sm btn-icon" data-close aria-label="ปิด">${U.icon('x')}</button></div>
         <div class="wz-dots">${steps.map((_, k) => `<i class="${k === i ? 'on' : k < i ? 'past' : ''}"></i>`).join('')}</div>
         <div class="wz-art">${s.art}</div>
         <h3 class="wz-title">${i + 1 < steps.length ? `<span class="wz-n">${i + 1}</span>` : ''}${s.title}</h3>
         <p class="wz-text">${s.text}</p>
-        ${PWA && (P.inApp || (P.ios && P.iosOther)) && i === 0 ? `<button type="button" class="btn btn-ghost btn-block" data-copy>${U.icon('file')} คัดลอกลิงก์แอป</button>` : ''}
+        ${(P.inApp || (P.ios && P.iosOther)) && i === 0 ? `<button type="button" class="btn btn-ghost btn-block" data-copy>${U.icon('file')} คัดลอกลิงก์แอป</button>` : ''}
         ${oneClick ? `<button type="button" class="btn btn-block" data-native>${U.icon('download')} ติดตั้งแอปเลย</button>` : ''}
         <div class="wz-nav">
           ${i > 0 ? `<button type="button" class="btn btn-ghost" data-prev>‹ ย้อนกลับ</button>` : '<span></span>'}
@@ -161,6 +167,8 @@
         if (oneClick) { manual = true; steps.splice(0, 1, ...GUIDES[mineKey()][1]); render(); return; }   // ติดตั้งเอง: แสดงขั้นตอนแบบกดเมนู
         i++; render();
       });
+      /* ทางลัดของ Apps Script ตรวจไม่ได้ว่าเพิ่มแล้วหรือยัง → ดูจนจบแล้วไม่ต้องแสดงอีก */
+      if (last && !PWA) mem.set(NEVER_KEY, '1');
       q('[data-native]') && (q('[data-native]').onclick = async () => { if (await nativeInstall()) { i = steps.length - 1; render(); } });
       q('[data-copy]') && (q('[data-copy]').onclick = () => copy(appLink()));
       q('[data-never]') && (q('[data-never]').onchange = (e) => mem.set(NEVER_KEY, e.target.checked ? '1' : ''));
@@ -185,8 +193,8 @@
   });
 
   /* ปุ่มบนแถบด้านบน (คอมพิวเตอร์ — บนมือถืออยู่ในเมนูแทน) */
-  EXT.chromeActions.push(() => window.AppInstall.show() && !P.mobile && (canPrompt() || !PWA)
-    ? `<a class="btn btn-soft btn-sm" id="installBtn" href="#/install" title="ติดตั้งเป็นแอป">${U.icon('download')}<span class="btn-text">ติดตั้งแอป</span></a>` : '');
+  EXT.chromeActions.push(() => window.AppInstall.show() && !P.mobile && canPrompt()
+    ? `<a class="btn btn-soft btn-sm" id="installBtn" href="#/install" title="${ACT}">${U.icon('download')}<span class="btn-text">${ACT}</span></a>` : '');
   EXT.bindChrome.push(() => { const b = U.$('#installBtn'); if (b) b.onclick = (e) => { e.preventDefault(); wizard(false); }; });
 
   /* ---- แถบด้านล่าง (ยังไม่เข้าสู่ระบบ) ---- */
@@ -203,8 +211,8 @@
   if (P.mobile && !standalone() && !(+mem.get(BANNER_KEY) > Date.now())) {
     setTimeout(() => {
       if (location.hash === '#/install' || standalone() || Store.currentUser() || document.querySelector('.wz-back')) return;
-      banner(`<img src="${iconSrc}" alt=""><span><b>ติดตั้งแอปนิสิตช่วยงาน</b>เปิดเร็ว ใช้งานเต็มจอ เหมือนแอปทั่วไป</span>
-        <button type="button" class="btn btn-sm" data-go>ติดตั้ง</button><button type="button" class="btn btn-ghost btn-sm btn-icon" data-x aria-label="ปิด">${U.icon('x')}</button>`, () => wizard(false));
+      banner(`<img src="${iconSrc}" alt=""><span><b>${PWA ? 'ติดตั้งแอปนิสิตช่วยงาน' : ACT}</b>${PWA ? 'เปิดเร็ว ใช้งานเต็มจอ เหมือนแอปทั่วไป' : 'เปิดระบบได้ในแตะเดียว'}</span>
+        <button type="button" class="btn btn-sm" data-go>${PWA ? 'ติดตั้ง' : 'ดูวิธี'}</button><button type="button" class="btn btn-ghost btn-sm btn-icon" data-x aria-label="ปิด">${U.icon('x')}</button>`, () => wizard(false));
     }, 2500);
   }
 
@@ -215,16 +223,16 @@
     U.app.innerHTML = `
       <section class="section" style="padding-top:28px"><div class="container" style="max-width:680px">
         <div class="card card-shadow inst-card">
-          <div class="inst-head"><img src="${iconSrc}" alt=""><div><div class="eyebrow">${U.chev()} Install app</div><h2 class="mb-0">ติดตั้งแอปบนมือถือ</h2><span class="muted small">นิสิตช่วยงาน SSC · ศูนย์กีฬาสิรินธร มศว</span></div></div>
-          ${standalone() ? `<div class="notice tone-good">${U.icon('check')}<span>คุณกำลังใช้งานผ่านแอปที่ติดตั้งแล้ว</span></div>` : `<button type="button" class="btn btn-block" id="instWizard">${U.icon('download')} เริ่มสอนติดตั้งทีละขั้น</button>`}
+          <div class="inst-head"><img src="${iconSrc}" alt=""><div><div class="eyebrow">${U.chev()} Install app</div><h2 class="mb-0">${PWA ? 'ติดตั้งแอปบนมือถือ' : ACT}</h2><span class="muted small">นิสิตช่วยงาน SSC · ศูนย์กีฬาสิรินธร มศว</span></div></div>
+          ${standalone() ? `<div class="notice tone-good">${U.icon('check')}<span>คุณกำลังใช้งานผ่านแอปที่ติดตั้งแล้ว</span></div>` : `<button type="button" class="btn btn-block" id="instWizard">${U.icon('download')} เริ่มสอนทีละขั้น</button>`}
           ${standalone() ? '' : stepsHtml(list.slice(0, -1))}
           <div class="inst-link"><input class="input" readonly value="${U.esc(link)}" aria-label="ลิงก์แอป"><button type="button" class="btn btn-ghost" id="instCopy">${U.icon('file')} คัดลอกลิงก์</button></div>
-          <p class="small muted mb-0">${U.icon('shield')} ติดตั้งฟรี ไม่ต้องผ่าน Play Store / App Store · ข้อมูลเดียวกับระบบบนเว็บ · อัปเดตอัตโนมัติ</p>
+          <p class="small muted mb-0">${U.icon('shield')} ${PWA ? 'ติดตั้งฟรี ไม่ต้องผ่าน Play Store / App Store · ข้อมูลเดียวกับระบบบนเว็บ · อัปเดตอัตโนมัติ' : 'เป็นทางลัดเปิดระบบในเบราว์เซอร์ ไม่ต้องดาวน์โหลดอะไรเพิ่ม'}</p>
         </div>
-        <details class="card mt-2"${P.android ? ' open' : ''}><summary><b>ติดตั้งแล้วแต่ไม่เห็นไอคอน?</b></summary><ol class="inst-help">
-          <li>รอ 10–60 วินาที (Android สร้างแอปเบื้องหลัง) แล้วค้นหาคำว่า <b>“นิสิต”</b> ในหน้ารวมแอป (ปัดหน้าจอขึ้น)</li>
+        <details class="card mt-2"${P.android ? ' open' : ''}><summary><b>ทำแล้วแต่ไม่เห็นไอคอน?</b></summary><ol class="inst-help">
+          ${PWA ? `<li>รอ 10–60 วินาที (Android สร้างแอปเบื้องหลัง) แล้วค้นหาคำว่า <b>“นิสิต”</b> ในหน้ารวมแอป (ปัดหน้าจอขึ้น)</li>` : ''}
           <li><b>Xiaomi / Redmi / POCO:</b> ${XIAOMI}</li>
-          <li>Android: เปิดลิงก์ใน Chrome แล้วแตะ ⋮ — ถ้าเห็น “เปิดแอป” แปลว่าติดตั้งแล้ว ถ้ายังเห็น “ติดตั้งแอป” ให้ติดตั้งใหม่</li>
+          ${PWA ? '<li>Android: เปิดลิงก์ใน Chrome แล้วแตะ ⋮ — ถ้าเห็น “เปิดแอป” แปลว่าติดตั้งแล้ว ถ้ายังเห็น “ติดตั้งแอป” ให้ติดตั้งใหม่</li>' : ''}
           <li>iPhone: ไอคอนอยู่หน้าสุดท้ายของหน้าจอหลัก · ต้องติดตั้งผ่าน Safari เท่านั้น</li>
         </ol></details>
         <details class="card mt-2"><summary><b>วิธีติดตั้งบนเครื่องอื่น</b></summary>${Object.keys(GUIDES).filter(k => k !== mine).map(k => `<h3 class="mt-2">${GUIDES[k][0]}</h3>${stepsHtml(GUIDES[k][1])}`).join('')}</details>
@@ -233,4 +241,44 @@
     U.$('#instCopy').onclick = () => copy(link);
   }
   EXT.routes.install = page;
+
+  /* ================= หน้า Apps Script: แนะนำย้ายไปใช้แอปใหม่ ================= */
+  function moveToNewApp() {
+    const MOVE_KEY = 'ssc-move-hint';
+    window.AppInstall = { show: () => true, platform: P, label: 'ย้ายไปใช้แอปใหม่' };
+    const body = () => `
+      <div class="inst-head"><img src="${iconSrc}" alt=""><div><div class="eyebrow">${U.chev()} New app</div><h2 class="mb-0">ย้ายไปใช้แอปใหม่</h2><span class="muted small">นิสิตช่วยงาน SSC · ศูนย์กีฬาสิรินธร มศว</span></div></div>
+      <ul class="move-list">
+        <li>${U.icon('check')}<span><b>ข้อมูลและบัญชีเดิมทั้งหมด</b> — เข้าสู่ระบบด้วยอีเมล/รหัสผ่านเดิม 1 ครั้ง</span></li>
+        <li>${U.icon('eye')}<span><b>สแกนหน้าด้วยกล้องสด</b> ลงเวลาเร็วกว่าการถ่ายเซลฟี</span></li>
+        <li>${U.icon('download')}<span><b>ติดตั้งเป็นแอปบนมือถือได้</b> เปิดเต็มจอเหมือนแอปทั่วไป</span></li>
+      </ul>
+      <a class="btn btn-block" href="${U.esc(NEW_APP)}" target="_blank" rel="noopener">${U.icon('send')} เปิดแอปใหม่</a>
+      <div class="inst-link mt-2"><input class="input" readonly value="${U.esc(NEW_APP)}" aria-label="ลิงก์แอปใหม่"><button type="button" class="btn btn-ghost" data-copy>${U.icon('file')} คัดลอกลิงก์</button></div>
+      <p class="small muted mb-0">${U.icon('shield')} ลิงก์นี้ (script.google.com) ยังใช้งานได้ตามปกติเป็นทางสำรอง</p>`;
+    const bindCopy = (root) => { const c = root.querySelector('[data-copy]'); if (c) c.onclick = () => copy(NEW_APP); };
+    function popup() {
+      const back = U.modal(`<div class="flex between"><span></span><button type="button" class="btn btn-ghost btn-sm btn-icon" data-close aria-label="ปิด">${U.icon('x')}</button></div>${body()}`);
+      bindCopy(back);
+    }
+    /* หลังเข้าสู่ระบบ: ป๊อปอัปครั้งเดียวต่อการเปิดเว็บ */
+    EXT.bindChrome.push(() => {
+      const u = Store.currentUser();
+      if (!u || u.mustChangePassword || mem.get(MOVE_KEY, true) || location.hash === '#/install') return;
+      mem.set(MOVE_KEY, '1', true);
+      document.querySelectorAll('.app-banner').forEach(x => x.remove());
+      setTimeout(popup, 600);
+    });
+    /* แถบด้านล่าง (ยังไม่เข้าสู่ระบบ) */
+    setTimeout(() => {
+      if (Store.currentUser() || location.hash === '#/install' || mem.get(MOVE_KEY + '-bar', true)) return;
+      banner(`<img src="${iconSrc}" alt=""><span><b>มีแอปใหม่ของระบบนิสิตช่วยงาน</b>สแกนหน้าด้วยกล้องสด และติดตั้งบนมือถือได้</span>
+        <button type="button" class="btn btn-sm" data-go>ดูเลย</button><button type="button" class="btn btn-ghost btn-sm btn-icon" data-x aria-label="ปิด">${U.icon('x')}</button>`, () => { location.hash = '#/install'; });
+      const x = document.querySelector('.app-banner [data-x]'); if (x) x.addEventListener('click', () => mem.set(MOVE_KEY + '-bar', '1', true));
+    }, 1500);
+    EXT.routes.install = () => {
+      U.app.innerHTML = `<section class="section" style="padding-top:28px"><div class="container" style="max-width:680px"><div class="card card-shadow inst-card">${body()}</div></div></section>`;
+      bindCopy(U.app);
+    };
+  }
 })();
