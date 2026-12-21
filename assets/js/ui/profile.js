@@ -22,24 +22,36 @@
       img.src = url;
     });
   }
-  function cropper(src) {
+  /* เก็บรูปต้นฉบับ + ตำแหน่งครอปไว้ในเครื่อง (IndexedDB) เพื่อกลับมาปรับตำแหน่งได้โดยไม่เสียความคมชัด
+     ไม่ส่งขึ้น server — ถ้าไม่มี (เปลี่ยนเครื่อง/ล้างข้อมูล) จะใช้รูปโปรไฟล์ปัจจุบันแทน */
+  const ORIG = {
+    db: () => new Promise((res, rej) => { const r = indexedDB.open('ssc-avatar', 1); r.onupgradeneeded = () => r.result.createObjectStore('orig'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }),
+    async get(k) { try { const d = await ORIG.db(); return await new Promise(res => { const q = d.transaction('orig').objectStore('orig').get(k); q.onsuccess = () => { d.close(); res(q.result || null); }; q.onerror = () => { d.close(); res(null); }; }); } catch (e) { return null; } },
+    async put(k, v) { try { const d = await ORIG.db(); const t = d.transaction('orig', 'readwrite'); t.objectStore('orig').put(v, k); t.oncomplete = t.onerror = () => d.close(); } catch (e) { /* ไม่มี IndexedDB ก็ข้าม */ } },
+  };
+  const shrink = (c, max) => { const r = Math.min(1, max / Math.max(c.width, c.height)); if (r === 1) return c; const o = document.createElement('canvas'); o.width = Math.round(c.width * r); o.height = Math.round(c.height * r); o.getContext('2d').drawImage(c, 0, 0, o.width, o.height); return o; };
+  const urlToCanvas = (url) => new Promise((res, rej) => { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; c.getContext('2d').drawImage(i, 0, 0); res(c); }; i.onerror = () => rej(new Error('โหลดรูปเดิมไม่สำเร็จ')); i.src = url; });
+
+  /* คืนค่า { out: dataURL, state } หรือ null ถ้ากดปิด · init = ตำแหน่งเดิม (ใช้ตอนกลับมาปรับ) */
+  function cropper(src, init) {
     return new Promise((resolve) => {
       const back = U.modal(`<div class="crop">
         <div class="flex between mb-2"><b>ปรับรูปโปรไฟล์</b><button type="button" class="btn btn-ghost btn-icon btn-sm" data-x aria-label="ปิด">${U.icon('x')}</button></div>
         <div class="crop-stage" id="cropStage"><canvas></canvas><div class="crop-ring"></div></div>
-        <p class="small muted crop-hint">ลากเพื่อเลื่อนรูป · ถ่างนิ้วหรือเลื่อนแถบด้านล่างเพื่อซูม</p>
-        <div class="crop-zoom"><span>${U.icon('image')}</span><input type="range" id="cropZoom" min="1" max="4" step="0.01" value="1" aria-label="ซูม"><span class="big">${U.icon('image')}</span></div>
+        <p class="small muted crop-hint">ลากเพื่อเลื่อนรูป · ถ่างนิ้วหรือเลื่อนแถบด้านล่างเพื่อซูมเข้า/ออก</p>
+        <div class="crop-zoom"><span>${U.icon('image')}</span><input type="range" id="cropZoom" min="0.5" max="4" step="0.01" value="1" aria-label="ซูม"><span class="big">${U.icon('image')}</span></div>
         <div class="crop-prev"><span class="muted small">ตัวอย่าง</span><canvas id="cropP1" width="96" height="96"></canvas><canvas id="cropP2" width="34" height="34"></canvas></div>
         <div class="flex mt-2 crop-act"><button type="button" class="btn btn-ghost" id="cropRot">↻ หมุน</button><button type="button" class="btn btn-ghost" id="cropReset">รีเซ็ต</button><button type="button" class="btn" id="cropOk">${U.icon('check')} ใช้รูปนี้</button></div>
       </div>`);
       const stage = back.querySelector('#cropStage'), cv = stage.querySelector('canvas'), zoom = back.querySelector('#cropZoom');
       const st = { z: 1, x: 0, y: 0, rot: 0 };
-      let size = 280;
+      let size = 280, pend = init ? Object.assign({}, init) : null;   // x, y เก็บเป็นสัดส่วนของกรอบ (ใช้ได้ทุกขนาดจอ)
+      if (pend) { st.z = pend.z || 1; st.rot = pend.rot || 0; }
       const dims = () => st.rot % 180 ? [src.height, src.width] : [src.width, src.height];
       const base = () => { const [w, h] = dims(); return size / Math.min(w, h); };   // สเกลต่ำสุดที่รูปเต็มกรอบ
       const clamp = () => {
         const [w, h] = dims(), k = base() * st.z;
-        const mx = Math.max(0, (w * k - size) / 2), my = Math.max(0, (h * k - size) / 2);
+        const mx = Math.abs(w * k - size) / 2, my = Math.abs(h * k - size) / 2;   // ซูมออกเล็กกว่ากรอบได้ (เติมพื้นขาว)
         st.x = Math.max(-mx, Math.min(mx, st.x)); st.y = Math.max(-my, Math.min(my, st.y));
       };
       const paint = (ctx, px) => {   // วาดพื้นที่ครอปลงกรอบขนาด px
@@ -56,9 +68,13 @@
         ['#cropP1', '#cropP2'].forEach(id => { const c = back.querySelector(id); paint(c.getContext('2d'), c.width); });
         zoom.value = st.z;
       };
-      const fit = () => { size = stage.clientWidth || 280; draw(); };
+      const fit = () => {
+        const old = size; size = stage.clientWidth || 280;
+        if (pend) { st.x = (pend.x || 0) * size; st.y = (pend.y || 0) * size; pend = null; } else { st.x *= size / old; st.y *= size / old; }
+        draw();
+      };
       const setZoom = (z, cx = 0, cy = 0) => {   // ซูมรอบจุด (cx, cy) เทียบกับกลางกรอบ
-        z = Math.max(1, Math.min(4, z)); const r = z / st.z;
+        z = Math.max(0.5, Math.min(4, z)); const r = z / st.z;
         st.x = cx - (cx - st.x) * r; st.y = cy - (cy - st.y) * r; st.z = z; draw();
       };
       // ลาก / ถ่างนิ้ว
@@ -85,7 +101,7 @@
         let q = 0.88, out = c.toDataURL('image/jpeg', q);
         while (out.length > LIMIT && q > 0.35) { q -= 0.08; out = c.toDataURL('image/jpeg', q); }
         if (out.length > LIMIT) { const s2 = document.createElement('canvas'); s2.width = s2.height = 128; s2.getContext('2d').drawImage(c, 0, 0, 128, 128); out = s2.toDataURL('image/jpeg', 0.7); }
-        done(out);
+        done({ out, state: { z: st.z, rot: st.rot, x: st.x / size, y: st.y / size } });
       };
       window.addEventListener('resize', fit);
       requestAnimationFrame(fit);
@@ -106,7 +122,7 @@
             <div class="pf-av">${U.avatar(u.id, 120)}
               <label class="btn btn-sm pf-cam" title="เปลี่ยนรูป">${U.icon('image')}<input type="file" id="pfFile" accept="image/*" hidden></label></div>
             <div><h3 class="mb-0">${U.esc(full)}</h3><span class="muted">${U.esc(sub)}</span><br><span class="small muted">${U.esc(u.email)}</span>
-              ${u.avatar ? `<div class="mt-1"><button class="btn btn-ghost btn-sm" id="pfDel">${U.icon('trash')} ลบรูปโปรไฟล์</button></div>` : ''}</div>
+              ${u.avatar ? `<div class="mt-1 flex pf-avact"><button class="btn btn-ghost btn-sm" id="pfEdit">${U.icon('image')} ปรับตำแหน่งรูป</button><button class="btn btn-ghost btn-sm" id="pfDel">${U.icon('trash')} ลบรูปโปรไฟล์</button></div>` : ''}</div>
           </div>
           <form id="pfForm" class="mt-3">
             <div class="field"><label for="pfNick">ชื่อเล่น</label><input class="input" id="pfNick" maxlength="20" value="${U.esc(u.nickname || '')}" placeholder="เช่น บีม, ฟ้า, ต้น">
@@ -127,8 +143,21 @@
     U.$('#pfFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       e.target.value = '';   // เลือกไฟล์เดิมซ้ำได้
-      try { const out = await cropper(await loadImage(f)); if (out) save({ avatar: out }, 'อัปเดตรูปโปรไฟล์แล้ว'); } catch (err) { U.toast(err.message, true); }
+      try {
+        const src = await loadImage(f), r = await cropper(src);
+        if (r) { await ORIG.put(u.id, { img: shrink(src, 1000).toDataURL('image/jpeg', 0.85), state: r.state, avatar: r.out }); save({ avatar: r.out }, 'อัปเดตรูปโปรไฟล์แล้ว'); }
+      } catch (err) { U.toast(err.message, true); }
     };
+    // ปรับตำแหน่งรูปเดิม: ใช้ต้นฉบับในเครื่องถ้ามี (ตรงกับรูปปัจจุบัน) ไม่งั้นใช้รูปโปรไฟล์ที่บันทึกไว้
+    U.$('#pfEdit') && (U.$('#pfEdit').onclick = async () => {
+      try {
+        const o = await ORIG.get(u.id), has = o && o.avatar === u.avatar;
+        const src = await urlToCanvas(has ? o.img : u.avatar);
+        const r = await cropper(src, has ? o.state : null); if (!r) return;
+        await ORIG.put(u.id, { img: has ? o.img : src.toDataURL('image/jpeg', 0.92), state: r.state, avatar: r.out });
+        save({ avatar: r.out }, 'ปรับตำแหน่งรูปโปรไฟล์แล้ว');
+      } catch (err) { U.toast(err.message || 'ปรับรูปไม่สำเร็จ', true); }
+    });
     U.$('#pfDel') && (U.$('#pfDel').onclick = () => { if (confirm('ลบรูปโปรไฟล์?')) save({ avatar: null }, 'ลบรูปโปรไฟล์แล้ว'); });
     U.$('#pfForm').onsubmit = (e) => { e.preventDefault(); save({ nickname: U.$('#pfNick').value }, 'บันทึกชื่อเล่นแล้ว'); };
   }
