@@ -907,28 +907,40 @@
     const font = (o = {}) => Object.assign({ name: 'TH SarabunPSK', size: 14 }, o);
     const thin = { style: 'thin', color: { argb: 'FF000000' } };
     const box = { top: thin, left: thin, bottom: thin, right: thin };
-    const rangeTitle = (() => {
-      const a = new Date(from + 'T12:00:00+07:00'), b = new Date(to + 'T12:00:00+07:00');
-      const m = (d) => d.toLocaleDateString('th-TH', { month: 'long', timeZone: 'Asia/Bangkok' }), y = (d) => d.toLocaleDateString('th-TH', { year: 'numeric', timeZone: 'Asia/Bangkok' }).replace(/\D/g, '');
-      if (from === to) return `วันที่ ${a.getDate()} ${m(a)} พ.ศ. ${y(a)}`;
-      if (from.slice(0, 7) === to.slice(0, 7)) return `วันที่ ${+from.slice(8)} - ${+to.slice(8)} ${m(a)} พ.ศ. ${y(a)}`;
-      return `วันที่ ${+from.slice(8)} ${m(a)} ${from.slice(0, 4) === to.slice(0, 4) ? '' : 'พ.ศ. ' + y(a) + ' '}- ${+to.slice(8)} ${m(b)} พ.ศ. ${y(b)}`;
-    })();
     const dayTitle = (d) => `วันที่ ${+d.slice(8)} ${T.thDate(d, { month: 'long' })} พ.ศ. ${+d.slice(0, 4) + 543}`;
 
+    /* 1 วัน = 1 หน้า A4 (ขึ้นหน้าใหม่ทุกวัน) แต่ละหน้ามีหัวกระดาษ วันที่ หัวตาราง และช่องลงชื่อผู้ตรวจของวันนั้น
+       ถ้ารายชื่อเกิน 1 หน้า (PER_PAGE แถว) แบ่งต่อหน้าถัดไปพร้อมหัวตารางซ้ำ ช่องลงชื่ออยู่หน้าสุดท้ายของวันนั้น */
+    const PER_PAGE = 26, MIN_ROWS = 6;
     positions.forEach(pos => {
-      const ws = wb.addWorksheet(SHEET[pos], { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: .4, right: .4, top: .5, bottom: .5, header: .2, footer: .2 } } });
+      const ws = wb.addWorksheet(SHEET[pos], { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true, margins: { left: .4, right: .4, top: .5, bottom: .5, header: .2, footer: .2 } } });
+      ws.headerFooter.oddFooter = '&L&"TH SarabunPSK"&12' + SHEET[pos] + '&R&"TH SarabunPSK"&12หน้า &P / &N';
       ws.columns = [8, 26, 9, 9, 9, 9, 8, 12].map(width => ({ width }));
-      ws.mergeCells('A1:H1'); ws.getCell('A1').value = `บัญชีลงเวลาปฏิบัติงาน (นิสิตช่วยงาน) ${SHEET[pos]}`;
-      ws.mergeCells('A2:H2'); ws.getCell('A2').value = rangeTitle;
-      ['A1', 'A2'].forEach(c => { ws.getCell(c).font = font({ size: 16, bold: true }); ws.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' }; });
-      ws.getRow(1).height = 24; ws.getRow(2).height = 22;
-      const head = ws.getRow(3);
-      head.values = ['ลำดับที่', 'ชื่อ - สกุล', 'ลงนาม', 'เวลามา', 'ลงนาม', 'เวลากลับ', 'รวม\nเวลา', 'รวม\nผู้ปฏิบัติงาน'];
-      head.height = 36;
-      head.eachCell(c => { c.font = font({ bold: true }); c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = box; });
-      let row = 4;
-      dates.forEach(d => {
+      let row = 1;
+      const header = (d, part, parts) => {
+        ws.mergeCells(row, 1, row, 8); ws.getCell(row, 1).value = `บัญชีลงเวลาปฏิบัติงาน (นิสิตช่วยงาน) ${SHEET[pos]}`;
+        ws.getRow(row).height = 24; row++;
+        ws.mergeCells(row, 1, row, 8); ws.getCell(row, 1).value = dayTitle(d) + (parts > 1 ? `  (แผ่นที่ ${part}/${parts})` : '');
+        ws.getRow(row).height = 22; row++;
+        [row - 2, row - 1].forEach(r => { const c = ws.getCell(r, 1); c.font = font({ size: 16, bold: true }); c.alignment = { horizontal: 'center', vertical: 'middle' }; });
+        const head = ws.getRow(row);
+        head.values = ['ลำดับที่', 'ชื่อ - สกุล', 'ลงนาม', 'เวลามา', 'ลงนาม', 'เวลากลับ', 'รวม\nเวลา', 'รวม\nผู้ปฏิบัติงาน'];
+        head.height = 36;
+        head.eachCell(c => { c.font = font({ bold: true }); c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = box; });
+        row++;
+      };
+      const signature = () => {
+        row += 1;
+        ws.getCell(row, 5).value = 'ลงชื่อ'; ws.getCell(row, 5).alignment = { horizontal: 'right' };
+        ws.mergeCells(row, 6, row, 7); ws.getCell(row, 6).border = { bottom: { style: 'dotted' } };
+        ws.getCell(row, 8).value = 'ผู้ตรวจ';
+        row += 1;
+        ws.mergeCells(row, 5, row, 8); ws.getCell(row, 5).value = '(.................................................)'; ws.getCell(row, 5).alignment = { horizontal: 'center' };
+        row += 1;
+        ws.mergeCells(row, 5, row, 8); ws.getCell(row, 5).value = S.work.signerTitle; ws.getCell(row, 5).alignment = { horizontal: 'center' };
+        for (let r = row - 2; r <= row; r++) ws.getRow(r).eachCell(c => { c.font = font(); });
+      };
+      dates.forEach((d, di) => {
         // รายชื่อ: คนที่มีเวรตามตาราง (ยืนยันแล้ว) + คนที่สแกนเข้างานจริง
         const recs = S.attendance().filter(r => r.date === d && (pos === 'job' ? r.kind === 'job' : r.kind === 'shift' && r.position === pos));
         const roster = S.roster(d.slice(0, 7));
@@ -936,54 +948,44 @@
         const people = [];
         sched.forEach(s => { if (!people.some(p => p.userId === s.userId)) people.push({ userId: s.userId, rec: recs.find(r => r.userId === s.userId) }); });
         recs.forEach(r => { if (!people.some(p => p.userId === r.userId && (pos !== 'job' || p.rec === r))) people.push({ userId: r.userId, rec: r }); });
-        const band = ws.getRow(row);
-        ws.mergeCells(row, 1, row, 7);
-        band.getCell(1).value = dayTitle(d);
-        band.getCell(1).font = font({ bold: true });
-        band.getCell(1).alignment = { vertical: 'middle' };
-        for (let c = 1; c <= 8; c++) { band.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } }; band.getCell(c).border = box; }
-        row++;
-        const first = row, n = Math.max(6, people.length);
-        for (let i = 0; i < n; i++) {
-          const p = people[i], r = ws.getRow(row), rec = p?.rec;
-          const late = rec ? S.lateMinutes(rec) : 0;
-          const absent = p && !rec && d < today;
-          r.values = [i + 1, p ? fullName(p.userId) + (pos === 'job' && rec ? ` (${rec.title})` : '') : '',
-            rec ? xlScan(rec.in) : '', rec ? T.timeOf(rec.in.ts) : (absent ? 'ขาดงาน' : ''),
-            rec?.out ? xlScan(rec.out) : '', rec?.out ? T.timeOf(rec.out.ts) : '',
-            rec?.out ? dur(recMinutes(rec)) : '', null];
-          r.height = 20;
-          for (let c = 1; c <= 8; c++) {
-            const cell = r.getCell(c);
-            cell.border = box; cell.font = font(); cell.alignment = { horizontal: c === 2 ? 'left' : 'center', vertical: 'middle' };
-          }
-          [[3, rec?.in], [5, rec?.out]].forEach(([c, x]) => {
-            const st = x ? S.scanState(x) : null;
-            r.getCell(c).font = font({ size: 11, color: { argb: st === 'rejected' ? 'FFC00000' : st === 'pending' ? 'FFB45309' : 'FF0F8F66' } });
-            if (st === 'rejected') r.getCell(c).note = 'ไม่ผ่าน: ' + x.review.note;
-          });
-          if (late) { r.getCell(4).font = font({ color: { argb: 'FFC00000' }, bold: true }); r.getCell(4).note = `มาสาย ${late} นาที`; }
-          if (absent) r.getCell(4).font = font({ color: { argb: 'FFC00000' } });
-          if (rec && (rec.in.inside === false)) r.getCell(4).note = (r.getCell(4).note ? r.getCell(4).note + ' / ' : '') + `นอกพื้นที่ ${rec.in.dist} ม.`;
-          row++;
-        }
-        ws.mergeCells(first, 8, row - 1, 8);
+        const n = Math.max(MIN_ROWS, people.length), parts = Math.ceil(n / PER_PAGE);
         const worked = people.filter(p => p.rec).length;
-        const tot = ws.getCell(first, 8);
-        tot.value = worked ? `${worked} คน` : '';
-        tot.font = font({ bold: true }); tot.alignment = { horizontal: 'center', vertical: 'middle' }; tot.border = box;
+        for (let part = 1; part <= parts; part++) {
+          header(d, part, parts);
+          const first = row, from_ = (part - 1) * PER_PAGE, to_ = Math.min(n, part * PER_PAGE);
+          for (let i = from_; i < to_; i++) {
+            const p = people[i], r = ws.getRow(row), rec = p?.rec;
+            const late = rec ? S.lateMinutes(rec) : 0;
+            const absent = p && !rec && d < today;
+            r.values = [i + 1, p ? fullName(p.userId) + (pos === 'job' && rec ? ` (${rec.title})` : '') : '',
+              rec ? xlScan(rec.in) : '', rec ? T.timeOf(rec.in.ts) : (absent ? 'ขาดงาน' : ''),
+              rec?.out ? xlScan(rec.out) : '', rec?.out ? T.timeOf(rec.out.ts) : '',
+              rec?.out ? dur(recMinutes(rec)) : '', null];
+            r.height = 20;
+            for (let c = 1; c <= 8; c++) {
+              const cell = r.getCell(c);
+              cell.border = box; cell.font = font(); cell.alignment = { horizontal: c === 2 ? 'left' : 'center', vertical: 'middle' };
+            }
+            [[3, rec?.in], [5, rec?.out]].forEach(([c, x]) => {
+              const st = x ? S.scanState(x) : null;
+              r.getCell(c).font = font({ size: 11, color: { argb: st === 'rejected' ? 'FFC00000' : st === 'pending' ? 'FFB45309' : 'FF0F8F66' } });
+              if (st === 'rejected') r.getCell(c).note = 'ไม่ผ่าน: ' + x.review.note;
+            });
+            if (late) { r.getCell(4).font = font({ color: { argb: 'FFC00000' }, bold: true }); r.getCell(4).note = `มาสาย ${late} นาที`; }
+            if (absent) r.getCell(4).font = font({ color: { argb: 'FFC00000' } });
+            if (rec && (rec.in.inside === false)) r.getCell(4).note = (r.getCell(4).note ? r.getCell(4).note + ' / ' : '') + `นอกพื้นที่ ${rec.in.dist} ม.`;
+            row++;
+          }
+          ws.mergeCells(first, 8, row - 1, 8);
+          const tot = ws.getCell(first, 8);
+          tot.value = part === parts && worked ? `${worked} คน` : '';
+          tot.font = font({ bold: true }); tot.alignment = { horizontal: 'center', vertical: 'middle' }; tot.border = box;
+          if (part === parts) signature();
+          const last = di === dates.length - 1 && part === parts;
+          if (!last) { ws.getRow(row).addPageBreak(); row++; }   // ขึ้นหน้าใหม่
+        }
       });
-      row += 1;
-      ws.getCell(row, 5).value = 'ลงชื่อ'; ws.getCell(row, 5).alignment = { horizontal: 'right' };
-      ws.mergeCells(row, 6, row, 7); ws.getCell(row, 6).border = { bottom: { style: 'dotted' } };
-      ws.getCell(row, 8).value = 'ผู้ตรวจ';
-      row += 1;
-      ws.mergeCells(row, 5, row, 8); ws.getCell(row, 5).value = '(.................................................)'; ws.getCell(row, 5).alignment = { horizontal: 'center' };
-      row += 1;
-      ws.mergeCells(row, 5, row, 8); ws.getCell(row, 5).value = S.work.signerTitle; ws.getCell(row, 5).alignment = { horizontal: 'center' };
-      for (let r = row - 2; r <= row; r++) ws.getRow(r).eachCell(c => { c.font = font(); });
-      ws.views = [{ state: 'frozen', ySplit: 3 }];
-      ws.pageSetup.printTitlesRow = '1:3';
+      ws.views = [{ state: 'frozen', ySplit: 0 }];
     });
     const buf = await wb.xlsx.writeBuffer();
     const a = document.createElement('a');
