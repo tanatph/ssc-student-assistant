@@ -108,13 +108,26 @@ defineCoreModule(['requestSwap', 'cancelSwap', 'offerSwap', 'withdrawOffer', 'de
         if (b && v.shiftId === b.s.id) Object.assign(v, { status: 'cancelled', closedAt: ctx.now() });
         v.offers = v.offers.filter(p => p.shiftId !== x.shiftId && !(b && p.shiftId === b.s.id));
       });
-      const what = b ? `${label(a.s)} ⇄ ${label(b.s)}` : `${label(a.s)} (รับแทน)`;
-      notify(o.userId, 'แลกเวรสำเร็จ', `${S.chatName(x.userId)} ยืนยันแล้ว: ${what} — ตารางอัปเดตแล้ว`, x.ym);
-      S._email(o.userId, '[ศูนย์กีฬาสิรินธร] แลกเวรสำเร็จ', `แลกเวรกับ ${S.chatName(x.userId)} เรียบร้อย\n${b ? `คุณทำงานแทน: ${U.thDate(a.s.date)} ที่ ${U.locName(a.s.location)}\n${S.chatName(x.userId)} ทำงานแทน: ${U.thDate(b.s.date)} ที่ ${U.locName(b.s.location)}` : `คุณรับทำงาน ${U.thDate(a.s.date)} ที่ ${U.locName(a.s.location)}`}`, 'swap', {
-        table: S._shiftTable(o.userId, U.dateKey(ctx.now()), U.dateKey(ctx.now() + 30 * 864e5), 'เวรของคุณหลังแลก (30 วันข้างหน้า)'),
-        link: '#/work/roster/' + x.ym, button: 'ดูตารางเวร' });
-      x.offers.filter(p => p.userId !== o.userId).forEach(p => notify(p.userId, 'ประกาศแลกเวรปิดแล้ว', `${S.chatName(x.userId)} แลกกับคนอื่นแล้ว: ${label(x)}`, x.ym));
-      S._adminIds().forEach(id => S._notify(id, { kind: 'swap', title: `แลกเวร: ${S.chatName(x.userId)} ⇄ ${S.chatName(o.userId)}`, body: what, link: '#/admin/roster/' + x.ym }));
+      // แจ้งผลแลกเวร: ใครแลกกับใคร วันไหน พื้นที่ไหน → ทั้งสองคน + แอดมินทุกคน
+      const nA = S.chatName(x.userId), nB = S.chatName(o.userId);
+      const day = (s) => U.thDate(s.date, { weekday: 'short', day: 'numeric', month: 'short' });
+      const lines = [`${nB} ทำงานแทน ${day(a.s)} · ${U.locName(a.s.location)}`];
+      if (b) lines.push(`${nA} ทำงานแทน ${day(b.s)} · ${U.locName(b.s.location)}`);
+      const pair = b ? `${nA} ⇄ ${nB}` : `${nB} รับเวรแทน ${nA}`;
+      const card = { title: `แลกเวรสำเร็จ — ฝ่าย${U.posTh(x.position)}`, rows: [['ผู้แลก', b ? `${nA} และ ${nB}` : `${nB} รับแทน ${nA}`],
+        [`${nB} ทำงาน`, `${U.thDate(a.s.date)} · ${U.locName(a.s.location)}`]].concat(b ? [[`${nA} ทำงาน`, `${U.thDate(b.s.date)} · ${U.locName(b.s.location)}`]] : []) };
+      const next30 = (uid) => S._shiftTable(uid, U.dateKey(ctx.now()), U.dateKey(ctx.now() + 30 * 864e5), 'เวรของคุณหลังแลก (30 วันข้างหน้า)');
+      [x.userId, o.userId].forEach(uid => {
+        notify(uid, `แลกเวรสำเร็จ: ${pair}`, lines.join('\n') + '\nตารางเวรอัปเดตแล้ว', x.ym);
+        S._email(uid, `[ศูนย์กีฬาสิรินธร] แลกเวรสำเร็จ: ${pair}`, `การแลกเวรได้รับการยืนยันแล้ว และตารางเวรอัปเดตเรียบร้อย\n${lines.join('\n')}`, 'swap',
+          { card, table: next30(uid), link: '#/work/roster/' + x.ym, button: 'ดูตารางเวร' });
+      });
+      x.offers.filter(p => p.userId !== o.userId).forEach(p => notify(p.userId, 'ประกาศแลกเวรปิดแล้ว', `${nA} แลกกับคนอื่นแล้ว: ${label(x)}`, x.ym));
+      S._adminIds().forEach(id => {
+        S._notify(id, { kind: 'swap', title: `แลกเวรสำเร็จ: ${pair} (ฝ่าย${U.posTh(x.position)})`, body: lines.join('\n'), link: '#/admin/roster/' + x.ym });
+        S._email(id, `[ศูนย์กีฬาสิรินธร] แจ้งแลกเวร: ${pair}`, `นิสิตช่วยงานแลกเวรกันสำเร็จ ระบบอัปเดตตารางเวรให้แล้ว\n${lines.join('\n')}`, 'swap',
+          { card, link: '#/admin/roster/' + x.ym, button: 'ดูตารางเวร' });
+      });
     }
   });
 });
