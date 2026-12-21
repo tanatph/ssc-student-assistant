@@ -693,3 +693,19 @@ details.card summary { cursor: pointer; }
 .move-list { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 10px; }
 .move-list li { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; line-height: 1.5; }
 .move-list li .icon { color: var(--red); flex: none; margin-top: 2px; }
+
+/* ครอปรูปโปรไฟล์ */
+.crop { max-width: 360px; margin: 0 auto; }
+.crop-stage { position: relative; width: min(280px, 72vw); aspect-ratio: 1; margin: 0 auto; border-radius: 12px; overflow: hidden; touch-action: none; cursor: grab; background: #111; user-select: none; }
+.crop-stage:active { cursor: grabbing; }
+.crop-stage canvas { width: 100%; height: 100%; display: block; }
+.crop-ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(0, 0, 0, .55); outline: 2px solid rgba(255, 255, 255, .9); outline-offset: -2px; pointer-events: none; }
+.crop-hint { text-align: center; margin: 10px 0 6px; }
+.crop-zoom { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.crop-zoom input { flex: 1; accent-color: var(--red); }
+.crop-zoom .icon { width: 14px; height: 14px; }
+.crop-zoom .big .icon { width: 20px; height: 20px; }
+.crop-prev { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 10px; }
+.crop-prev canvas { border-radius: 50%; box-shadow: 0 0 0 1px var(--line); }
+.crop-act .btn { flex: 1; }
+.crop-act #cropOk { flex: 1.6; }
