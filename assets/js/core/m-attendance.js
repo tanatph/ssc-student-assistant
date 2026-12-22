@@ -27,8 +27,8 @@ defineCoreModule(['checkIn', 'checkOut', 'resetFace', 'reviewScan'], function (S
     attendance: () => W().attendance,
     /* งานของผู้ใช้วันนี้: เวรตามตาราง + งานเพิ่มเติมที่รับไว้ */
     todayTasks(userId, date = U.dateKey(ctx.now())) {
-      const w = W().settings;
-      const t = S.myShifts(userId).filter(s => s.date === date).map(s => ({ kind: 'shift', ref: s.id, position: s.position, location: s.location, title: U.locName(s.location), start: w.shiftStart, end: w.shiftEnd }));
+      const t = S.myShifts(userId).filter(s => s.date === date).map(s => { const d = S.shiftDef(s);
+        return { kind: 'shift', ref: s.id, shift: d.id, position: s.position, location: s.location, title: `${U.locName(s.location)} (${d.name})`, start: d.start, end: d.end, late: d.late }; });
       W().jobs.filter(j => j.date === date && j.takers.some(x => x.userId === userId)).forEach(j => t.push({ kind: 'job', ref: j.id, position: 'job', location: j.location, title: j.title, start: j.start, end: j.end }));
       return t.map(x => Object.assign(x, { record: W().attendance.find(r => r.userId === userId && r.ref === x.ref && r.date === date) || null }));
     },
@@ -68,7 +68,7 @@ defineCoreModule(['checkIn', 'checkOut', 'resetFace', 'reviewScan'], function (S
       const task = S.todayTasks(u.id).find(t => t.ref === ref);
       need(task, 'วันนี้คุณไม่มีงานนี้');
       need(!task.record, 'ลงเวลาเข้างานแล้ว');
-      const rec = { id: ctx.uid(), userId: u.id, date: U.dateKey(ctx.now()), kind: task.kind, ref: task.ref, position: task.position, location: task.location, title: task.title, in: evaluate(scan, u.id) };
+      const rec = { id: ctx.uid(), userId: u.id, date: U.dateKey(ctx.now()), kind: task.kind, ref: task.ref, shift: task.shift || null, position: task.position, location: task.location, title: task.title, in: evaluate(scan, u.id) };
       W().attendance.push(rec);
       return rec;
     },
@@ -84,9 +84,9 @@ defineCoreModule(['checkIn', 'checkOut', 'resetFace', 'reviewScan'], function (S
        ขาดงาน = มีเวรในตารางที่ยืนยันแล้ว เลยเวลาเลิกงานแล้ว แต่ไม่มีการลงเวลาเข้างาน
        ลาไม่มีผู้แทน = ยังไม่มีระบบลา จึงนับเป็น 0 */
     disciplineReport(from, to) {
-      const w = W().settings, now = ctx.now(), today = U.dateKey(now);
+      const now = ctx.now(), today = U.dateKey(now);
       const th = RULES.thresholds, LV = ['yellow', 'orange', 'red'];
-      const over = (s) => s.date < today || (s.date === today && U.timeOf(now) >= w.shiftEnd);
+      const over = (s) => s.date < today || (s.date === today && U.timeOf(now) >= S.shiftDef(s).end);
       const shifts = Object.values(W().roster).filter(r => r.status === 'confirmed').flatMap(r => r.shifts)
         .filter(s => s.userId && s.date >= from && s.date <= to && over(s));
       const recs = W().attendance.filter(r => r.kind === 'shift' && r.date >= from && r.date <= to);
@@ -108,7 +108,13 @@ defineCoreModule(['checkIn', 'checkOut', 'resetFace', 'reviewScan'], function (S
           lateMinutes: lates.reduce((a, b) => a + b, 0), lateList: lates, fine, level: level >= 0 ? LV[level] : '', next };
       }).sort((a, b) => LV.indexOf(b.level) - LV.indexOf(a.level) || b.absent - a.absent || b.late - a.late);
     },
-    lateMinutes(rec) { if (!rec?.in || rec.kind !== 'shift') return 0; return Math.max(0, Math.round((rec.in.ts - U.at(rec.date, W().settings.lateAfter)) / 6e4)); },
+    lateMinutes(rec) { if (!rec?.in || rec.kind !== 'shift') return 0; return Math.max(0, Math.round((rec.in.ts - U.at(rec.date, S.lateAfterOf(rec))) / 6e4)); },
+    /* เวลานับสายของรายการลงเวลา — ตามกะของเวรนั้น (รายการเก่าที่ไม่มีกะ: หาจากตารางเวร) */
+    lateAfterOf(rec) {
+      if (rec.shift) return S.shiftDef(rec.shift).late;
+      const r = W().roster[String(rec.date).slice(0, 7)], s = r && r.shifts.find(x => x.id === rec.ref);
+      return S.shiftDef(s || 'afternoon').late;
+    },
     distanceM: U.distanceM
   });
 });

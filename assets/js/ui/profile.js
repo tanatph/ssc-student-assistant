@@ -131,10 +131,11 @@
           </form>
           <a class="btn btn-ghost btn-sm mt-2" href="#/password">${U.icon('lock')} เปลี่ยนรหัสผ่าน</a>
         </div>
+        ${window.PushUI ? '<div class="card mt-2" id="pfPush"></div>' : ''}
         <div class="card mt-2"><h3>ตัวอย่างการแสดงผล</h3>
           <div class="pf-preview">
             <div class="msg" style="animation:none">${U.avatar(u.id, 34)}<div class="msg-col"><span class="who">${U.esc(S.chatName(u.id))}</span><div class="msg-row"><div class="bubble">สวัสดีครับ/ค่ะ 👋</div></div></div></div>
-            ${S.isStaff(u) ? `<span class="rc-chip pf-chip">${U.locIcon(Object.keys(S.work.staffing[S.posOfUser(u.id)] || {})[0])}${U.avatar(u.id, 16, 'av-xs')}<span class="nm">${U.esc(S.chatName(u.id))}</span></span>` : ''}
+            ${S.isStaff(u) ? `<span class="rc-chip pf-chip">${U.locIcon(S.posLocs(S.posOfUser(u.id))[0])}${U.avatar(u.id, 16, 'av-xs')}<span class="nm">${U.esc(S.chatName(u.id))}</span></span>` : ''}
           </div>
           <p class="small muted mt-1 mb-0">${U.icon('shield')} รูปโปรไฟล์และชื่อเล่นเห็นได้โดยสมาชิกในห้องแชทเดียวกันและเจ้าหน้าที่ — ใช้รูปที่เหมาะสม</p>
         </div>
@@ -159,6 +160,7 @@
       } catch (err) { U.toast(err.message || 'ปรับรูปไม่สำเร็จ', true); }
     });
     U.$('#pfDel') && (U.$('#pfDel').onclick = () => { if (confirm('ลบรูปโปรไฟล์?')) save({ avatar: null }, 'ลบรูปโปรไฟล์แล้ว'); });
+    window.PushUI && PushUI.card(U.$('#pfPush'));
     U.$('#pfForm').onsubmit = (e) => { e.preventDefault(); save({ nickname: U.$('#pfNick').value }, 'บันทึกชื่อเล่นแล้ว'); };
   }
 

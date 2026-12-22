@@ -5,6 +5,9 @@
   const T = S.util;
   const posTh = (id) => id === 'job' ? 'งานเพิ่มเติม' : (POSITIONS.find(p => p.id === id)?.th || id);
   const LOC_SHORT = (id) => LOCATIONS.find(l => l.id === id)?.short || id;
+  /* ป้ายกะเล็ก ๆ บนชิปในปฏิทิน (เช้า/บ่าย) */
+  const SH_TAG = (s) => { const d = S.shiftDef(s); return `<i class="sh-tag sh-${d.id}" title="${d.name} ${d.start}–${d.end} น.">${d.name.replace('กะ', '')}</i>`; };
+  const byShift = (a, b) => S.shiftOrder(a) - S.shiftOrder(b);
   const fullName = (userId) => S.appOfUser(userId)?.profile.fullName || S.chatName(userId);
   const dur = (min) => `${Math.floor(min / 60)}:${T.pad(Math.round(min % 60))}`;
   const recMinutes = (r) => r?.in && r?.out ? Math.max(0, (r.out.ts - r.in.ts) / 6e4) : 0;
@@ -212,7 +215,7 @@
   /* =========================================================
      หน้า "งานของฉัน" (นิสิตช่วยงาน)
      ========================================================= */
-  const WORK_TABS = [['', 'วันนี้', 'clock'], ['roster', 'ตารางเวร', 'calendar'], ['jobs', 'งานเพิ่มเติม', 'megaphone'], ['history', 'ประวัติลงเวลา', 'file'], ['notifications', 'แจ้งเตือน', 'bell'], ['exit', 'แจ้งสิ้นสุดการทำงาน', 'logout']];
+  const WORK_TABS = [['', 'วันนี้', 'clock'], ['roster', 'ตารางเวร', 'calendar'], ['jobs', 'งานเพิ่มเติม', 'megaphone'], ['incident', 'รายงานเหตุ', 'alert'], ['history', 'ประวัติลงเวลา', 'file'], ['notifications', 'แจ้งเตือน', 'bell'], ['exit', 'แจ้งสิ้นสุดการทำงาน', 'logout']];
 
   function viewWork(seg) {
     const u = S.currentUser();
@@ -233,14 +236,14 @@
         <div class="container">
           <div class="portal-head mb-2">
             <div><div class="eyebrow">${U.chev()} Staff</div><h2 class="mb-0 flex" style="gap:12px"><a href="#/profile" title="แก้ไขโปรไฟล์">${U.avatar(u.id, 44)}</a>งานของฉัน</h2><span class="muted small">${U.esc(fullName(u.id))} · นิสิตช่วยงาน ฝ่าย${posTh(pos)}</span></div>
-            <div class="flex"><a class="btn btn-ghost btn-sm" href="#/manual">${U.icon('file')} คู่มือ</a><a class="btn btn-soft btn-sm" href="#/chat/staff">${U.icon('chat')} ห้องนิสิตช่วยงาน</a></div>
+            <div class="flex"><a class="btn btn-ghost btn-sm" href="#/work/incident">${U.icon('alert')} รายงานเหตุ</a><a class="btn btn-ghost btn-sm" href="#/manual">${U.icon('file')} คู่มือ</a><a class="btn btn-soft btn-sm" href="#/chat/staff">${U.icon('chat')} ห้องนิสิตช่วยงาน</a></div>
           </div>
           <nav class="tabs" role="tablist">${WORK_TABS.map(([k, t, ic]) => `<a role="tab" href="#/work${k ? '/' + k : ''}" class="${tab === k ? 'active' : ''}">${U.icon(ic)}<span>${t}</span>${k === 'notifications' && nUnread ? `<span class="dot-count static">${nUnread}</span>` : ''}${k === 'jobs' && openJobs ? `<span class="dot-count static">${openJobs}</span>` : ''}</a>`).join('')}</nav>
           <div id="workBody" class="mt-2"></div>
         </div>
       </section>`;
     const body = U.$('#workBody');
-    ({ '': workToday, roster: workRoster, jobs: workJobs, history: workHistory, notifications: workNotifs, exit: workExit })[tab](body, u, seg.slice(1));
+    ({ '': workToday, roster: workRoster, jobs: workJobs, incident: (b, uu, s) => IncidentUI.staffView(b, uu, s), history: workHistory, notifications: workNotifs, exit: workExit })[tab](body, u, seg.slice(1));
   }
 
   function workToday(body, u) {
@@ -286,7 +289,7 @@
           </div>
           <div class="card">
             <div class="flex between mb-2"><h3 class="mb-0">เวรที่จะถึง</h3><a href="#/work/roster" class="small">ดูตารางทั้งเดือน</a></div>
-            ${S.myShifts(u.id).filter(s => s.date >= today).slice(0, 5).map(s => `<div class="shift-row"><span class="date-chip"><b>${+s.date.slice(8)}</b><small>${T.thDate(s.date, { month: 'short' })}</small></span><span><b>${T.locName(s.location)}</b><small class="muted">${T.thDate(s.date, { weekday: 'long' })} · ${S.work.shiftStart}–${S.work.shiftEnd} น.</small></span>${U.locIcon(s.location)}</div>`).join('') || '<p class="muted">ยังไม่มีเวรที่ยืนยันแล้ว</p>'}
+            ${S.myShifts(u.id).filter(s => s.date >= today).slice(0, 5).map(s => `<div class="shift-row"><span class="date-chip"><b>${+s.date.slice(8)}</b><small>${T.thDate(s.date, { month: 'short' })}</small></span><span><b>${T.locName(s.location)}</b><small class="muted">${T.thDate(s.date, { weekday: 'long' })} · ${S.shiftLabel(s)}</small></span>${U.locIcon(s.location)}</div>`).join('') || '<p class="muted">ยังไม่มีเวรที่ยืนยันแล้ว</p>'}
           </div>
         </div>
       </div>`;
@@ -300,7 +303,7 @@
     return `<div class="cal">
       ${['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'].map(d => `<div class="cal-h">${d}</div>`).join('')}
       ${'<div class="cal-d empty"></div>'.repeat(lead)}
-      ${dates.map(d => `<div class="cal-d ${d === today ? 'today' : ''} ${S.work.workDays.includes(T.weekday(d)) ? '' : 'off'} ${clickable ? 'click' : ''}"${clickable ? ` data-date="${d}" role="button" tabindex="0" aria-label="${T.thDate(d)}"` : ''}><span class="n">${+d.slice(8)}</span>${cell(d)}</div>`).join('')}
+      ${dates.map(d => `<div class="cal-d ${d === today ? 'today' : ''} ${S.isWorkDay(d) ? '' : 'off'} ${S.holiday(d) ? 'hol' : ''} ${clickable ? 'click' : ''}"${clickable ? ` data-date="${d}" role="button" tabindex="0" aria-label="${T.thDate(d)}${S.holiday(d) ? ' วันหยุด ' + U.esc(S.holiday(d).name) : ''}"` : ''}><span class="n">${+d.slice(8)}</span>${S.holiday(d) ? `<span class="hol-name" title="วันหยุด: ${U.esc(S.holiday(d).name)}">${U.esc(S.holiday(d).name)}</span>` : ''}${cell(d)}</div>`).join('')}
     </div>`;
   }
 
@@ -315,13 +318,13 @@
     const confirmed = r && r.status === 'confirmed';
     const mine = confirmed ? r.shifts.filter(s => s.userId === u.id) : [];
     const swapped = S.swappedShiftIds();
-    const lbl = (d, loc) => `${T.thDate(d, { weekday: 'short', day: 'numeric', month: 'short' })} · ${LOC_SHORT(loc)}`;
+    const lbl = (d, loc, sh) => `${T.thDate(d, { weekday: 'short', day: 'numeric', month: 'short' })} · ${sh ? S.shiftDef(sh).name + ' · ' : ''}${LOC_SHORT(loc)}`;
     const swaps = S.swaps().filter(x => x.position === pos);
     const open = swaps.filter(x => S.swapState(x) === 'open');
     const history = S.swapHistory(ym);
     const upcoming = S.myUpcomingShifts(u.id).filter(s => s.ym === ym);
-    const myLocs = Object.keys(S.work.staffing[pos] || {});
-    const viewLocs = Object.keys(S.work.staffing[vpos] || {});
+    const myLocs = S.posLocs(pos);
+    const viewLocs = S.posLocs(vpos);
     body.innerHTML = `
       <div class="card">
         <div class="flex between mb-2">${MONTH_NAV(ym, '#/work/roster')}
@@ -331,10 +334,10 @@
         ${!r ? `<div class="empty">${U.icon('calendar')}<p>ยังไม่มีตารางเวรเดือนนี้</p></div>`
         : !confirmed ? `<div class="empty">${U.icon('clock')}<h3>ตารางเวรกำลังจัดทำ</h3><p>พี่แอดมินกำลังตรวจตารางเวร${T.thMonth(ym)} จะแจ้งเตือนผ่านระบบและอีเมลเมื่อยืนยันแล้ว</p></div>`
         : `${calendar(ym, d => {
-              const list = r.shifts.filter(s => s.date === d && s.userId && (showAll ? s.position === vpos : s.userId === u.id));
-              return list.map(s => `<span class="cal-chip ${s.userId === u.id ? 'me' : ''} ${showAll ? '' : 'loc-only'}" title="${U.esc(S.chatName(s.userId))} · ${T.locName(s.location)}${swapped.has(s.id) ? ' · แลกเวรแล้ว' : ''}">${U.locIcon(s.location)}${showAll ? U.avatar(s.userId, 16, 'av-xs') : ''}<span class="nm">${swapped.has(s.id) ? '⇄ ' : ''}${showAll ? U.esc(S.chatName(s.userId)) : LOC_SHORT(s.location)}</span></span>`).join('');
+              const list = r.shifts.filter(s => s.date === d && s.userId && (showAll ? s.position === vpos : s.userId === u.id)).sort(byShift);
+              return list.map(s => `<span class="cal-chip shc-${S.shiftDef(s).id} ${s.userId === u.id ? 'me' : ''} ${showAll ? '' : 'loc-only'}" title="${U.esc(S.chatName(s.userId))} · ${S.shiftLabel(s)} · ${T.locName(s.location)}${swapped.has(s.id) ? ' · แลกเวรแล้ว' : ''}">${showAll ? '' : SH_TAG(s)}${U.locIcon(s.location)}${showAll ? U.avatar(s.userId, 16, 'av-xs') : ''}<span class="nm">${swapped.has(s.id) ? '⇄ ' : ''}${showAll ? U.esc(S.chatName(s.userId)) : LOC_SHORT(s.location)}</span></span>`).join('');
             })}
-            <div class="legend mt-2">${viewLocs.map(l => `<span>${U.locIcon(l)}${T.locName(l)}</span>`).join('')}<span>⇄ = แลกเวรแล้ว</span></div>
+            <div class="legend mt-2">${viewLocs.map(l => `<span>${U.locIcon(l)}${T.locName(l)}</span>`).join('')}${S.shiftDefs().map(d => `<span>${SH_TAG(d.id)}${d.name} ${d.start}–${d.end} น.</span>`).join('')}<span>⇄ = แลกเวรแล้ว</span></div>
             <p class="small muted mt-1 mb-0">ยืนยันเมื่อ ${U.fmtDateTime(r.confirmedAt)} · เดือนนี้คุณมีเวร <b>${mine.length}</b> วัน${myLocs.length > 1 ? ` (${myLocs.map(l => `${LOC_SHORT(l)} ${mine.filter(s => s.location === l).length}`).join(' · ')})` : ''}</p>`}
       </div>
       ${confirmed && own ? `
@@ -344,9 +347,9 @@
           ${open.length ? open.map(x => {
             const minex = x.userId === u.id, myOffer = x.offers.find(o => o.userId === u.id);
             return `<div class="swap ${minex ? 'mine' : ''}" id="swap-${x.id}">
-              <div class="flex between"><span class="who-cell">${U.avatar(x.userId, 24)}<span><b>${U.esc(minex ? 'ประกาศของคุณ' : S.chatName(x.userId))}</b> ขอแลก <b>${lbl(x.date, x.location)}</b></span></span><small class="muted">${U.fmtDateTime(x.createdAt)}</small></div>
+              <div class="flex between"><span class="who-cell">${U.avatar(x.userId, 24)}<span><b>${U.esc(minex ? 'ประกาศของคุณ' : S.chatName(x.userId))}</b> ขอแลก <b>${lbl(x.date, x.location, x.shift)}</b></span></span><small class="muted">${U.fmtDateTime(x.createdAt)}</small></div>
               ${x.note ? `<p class="small mb-0">“${U.esc(x.note)}”</p>` : ''}
-              ${minex ? `${x.offers.length ? x.offers.map(o => `<div class="offer"><span><b>${U.esc(S.chatName(o.userId))}</b> ${o.shiftId ? `แลกกับเวรของเขา <b>${(() => { const sh = S.myUpcomingShifts(o.userId).find(v => v.id === o.shiftId); return sh ? lbl(sh.date, sh.location) : '(เวรเปลี่ยนแล้ว)'; })()}</b>` : 'รับเวรแทน (ไม่แลกคืน)'}</span>
+              ${minex ? `${x.offers.length ? x.offers.map(o => `<div class="offer"><span><b>${U.esc(S.chatName(o.userId))}</b> ${o.shiftId ? `แลกกับเวรของเขา <b>${(() => { const sh = S.myUpcomingShifts(o.userId).find(v => v.id === o.shiftId); return sh ? lbl(sh.date, sh.location, sh.shift || 'afternoon') : '(เวรเปลี่ยนแล้ว)'; })()}</b>` : 'รับเวรแทน (ไม่แลกคืน)'}</span>
                   <span class="flex" style="flex-wrap:nowrap"><button class="btn btn-sm" data-accept="${x.id}" data-user="${o.userId}">${U.icon('check')} ยืนยันแลก</button><button class="btn btn-ghost btn-sm" data-decline="${x.id}" data-user="${o.userId}">ปฏิเสธ</button></span></div>`).join('')
                   : '<p class="small muted mb-0">ยังไม่มีคนเสนอรับแลก — ระบบแจ้งเพื่อนในฝ่ายและห้องแชทแล้ว</p>'}
                 <button class="btn btn-ghost btn-sm mt-1" data-cancel="${x.id}">ยกเลิกประกาศ</button>`
@@ -357,7 +360,7 @@
         <div class="card">
           <h3 class="flex">${U.icon('calendar')} เวรของฉันที่จะถึง</h3>
           ${upcoming.length ? upcoming.map(s => { const req = open.find(x => x.shiftId === s.id);
-            return `<div class="shift-row"><span class="date-chip"><b>${+s.date.slice(8)}</b><small>${T.thDate(s.date, { month: 'short' })}</small></span><span><b>${T.locName(s.location)}</b><small class="muted">${T.thDate(s.date, { weekday: 'long' })}</small></span>
+            return `<div class="shift-row"><span class="date-chip"><b>${+s.date.slice(8)}</b><small>${T.thDate(s.date, { month: 'short' })}</small></span><span><b>${T.locName(s.location)}</b><small class="muted">${T.thDate(s.date, { weekday: 'long' })} · ${S.shiftLabel(s)}</small></span>
               ${req ? `<span class="badge tone-warn">ประกาศแลกแล้ว</span>` : `<button class="btn btn-ghost btn-sm" data-request="${s.id}">⇄ ขอแลก</button>`}</div>`; }).join('') : '<p class="muted small">ไม่มีเวรที่จะถึงในเดือนนี้</p>'}
           <p class="small muted mt-1 mb-0">แลกได้เฉพาะกับเพื่อนในฝ่ายเดียวกัน และก่อนเวลาเริ่มงาน · เมื่อทั้งสองฝ่ายยืนยัน ตารางจะอัปเดตทันที</p>
         </div>
@@ -367,7 +370,7 @@
         ${history.length ? `<div class="swap-hist">${history.map(x => `<div class="sh-row">
           <span class="sh-ico">⇄</span>
           <span><b>${U.esc(S.chatName(x.userId))}</b> ${x.giveDate ? '⇄' : '→'} <b>${U.esc(S.chatName(x.acceptedUserId))}</b><br>
-            <small>${U.esc(S.chatName(x.acceptedUserId))} ทำแทน ${lbl(x.date, x.location)}${x.giveDate ? ` · ${U.esc(S.chatName(x.userId))} ทำแทน ${lbl(x.giveDate, x.giveLocation)}` : ' (รับแทนไม่แลกคืน)'}</small></span>
+            <small>${U.esc(S.chatName(x.acceptedUserId))} ทำแทน ${lbl(x.date, x.location, x.shift)}${x.giveDate ? ` · ${U.esc(S.chatName(x.userId))} ทำแทน ${lbl(x.giveDate, x.giveLocation, x.giveShift)}` : ' (รับแทนไม่แลกคืน)'}</small></span>
           <small class="muted">${U.fmtDateTime(x.closedAt)}</small></div>`).join('')}</div>` : '<p class="muted small mb-0">ยังไม่มีการแลกเวรในเดือนนี้</p>'}
       </div>` : ''}`;
     const rerender = () => workRoster(body, u, seg);
@@ -391,7 +394,7 @@
   function swapRequestDialog(shiftId, done) {
     const s = S.myUpcomingShifts(S.currentUser().id).find(x => x.id === shiftId);
     const m = U.modal(`<div class="flex between mb-1"><h3 class="mb-0">ประกาศขอแลกเวร</h3><button class="btn btn-ghost btn-icon btn-sm" data-close aria-label="ปิด">${U.icon('x')}</button></div>
-      <p class="mb-2"><b>${T.thDate(s.date)}</b> · ${T.locName(s.location)} · ${S.work.shiftStart}–${S.work.shiftEnd} น.</p>
+      <p class="mb-2"><b>${T.thDate(s.date)}</b> · ${S.shiftLabel(s)} · ${T.locName(s.location)}</p>
       <div class="field"><label for="swNote">ข้อความถึงเพื่อน <span class="muted small">(ไม่บังคับ)</span></label><textarea class="input" id="swNote" maxlength="200" placeholder="เช่น ติดสอบย่อยวันนั้น ใครว่างช่วยแลกหน่อยน้า"></textarea></div>
       <p class="small muted">เพื่อนในฝ่าย${posTh(s.position)}จะได้รับแจ้งเตือน และประกาศจะขึ้นในห้องแชทนิสิตช่วยงาน</p>
       <button class="btn btn-block" id="swGo">${U.icon('send')} ประกาศขอแลกเวร</button>`);
@@ -399,12 +402,12 @@
   }
 
   function swapOfferDialog(x, u, done) {
-    const lbl = (d, loc) => `${T.thDate(d, { weekday: 'short', day: 'numeric', month: 'short' })} · ${LOC_SHORT(loc)}`;
+    const lbl = (d, loc, sh) => `${T.thDate(d, { weekday: 'short', day: 'numeric', month: 'short' })} · ${sh ? S.shiftDef(sh).name + ' · ' : ''}${LOC_SHORT(loc)}`;
     const mineShifts = S.myUpcomingShifts(u.id).filter(s => s.position === x.position);
     const m = U.modal(`<div class="flex between mb-1"><h3 class="mb-0">รับแลกเวร</h3><button class="btn btn-ghost btn-icon btn-sm" data-close aria-label="ปิด">${U.icon('x')}</button></div>
-      <p>คุณจะทำงานแทน <b>${U.esc(S.chatName(x.userId))}</b> ใน <b>${T.thDate(x.date)}</b> · ${T.locName(x.location)}</p>
+      <p>คุณจะทำงานแทน <b>${U.esc(S.chatName(x.userId))}</b> ใน <b>${T.thDate(x.date)}</b> · ${x.shift ? S.shiftLabel(x.shift) + ' · ' : ''}${T.locName(x.location)}</p>
       <div class="field"><span class="label">แลกคืนด้วยเวรของคุณ</span><div class="checks" style="grid-template-columns:1fr">
-        ${mineShifts.map((s, i) => `<label><input type="radio" name="give" value="${s.id}" ${i ? '' : 'checked'}> ${lbl(s.date, s.location)}</label>`).join('')}
+        ${mineShifts.map((s, i) => `<label><input type="radio" name="give" value="${s.id}" ${i ? '' : 'checked'}> ${lbl(s.date, s.location, s.shift || 'afternoon')}</label>`).join('')}
         <label><input type="radio" name="give" value="" ${mineShifts.length ? '' : 'checked'}> รับแทนโดยไม่แลกคืน</label></div></div>
       <p class="small muted">${U.esc(S.chatName(x.userId))} ต้องกดยืนยันก่อน ตารางจึงจะเปลี่ยน</p>
       <button class="btn btn-block" id="ofGo">${U.icon('check')} ส่งข้อเสนอแลกเวร</button>`);
@@ -568,23 +571,24 @@
     const pos = sessionStorage.getItem('roster-pos') || 'reception';
     const draft = r && r.status === 'draft';
     const staff = S.staffOf(pos);
-    const need = S.work.staffing[pos] || {};
-    const perDay = Object.values(need).reduce((a, b) => a + b, 0);
+    const locsOfPos = S.posLocs(pos);
+    const perDay = S.perDay(pos);
     const issues = r ? S.rosterIssues(ym) : [];
     const issueIds = new Set(issues.filter(i => i.shift).map(i => i.shift.id));
     const counts = {}; staff.forEach(a => counts[a.userId] = { total: 0 });
-    r && r.shifts.filter(s => s.position === pos && s.userId).forEach(s => { const c = counts[s.userId] ||= { total: 0 }; c.total++; c[s.location] = (c[s.location] || 0) + 1; });
+    r && r.shifts.filter(s => s.position === pos && s.userId).forEach(s => { const c = counts[s.userId] ||= { total: 0 }; c.total++; c[s.location] = (c[s.location] || 0) + 1; const k = 'sh:' + S.shiftDef(s).id; c[k] = (c[k] || 0) + 1; });
     const posIssues = issues.filter(i => !i.shift || i.shift.position === pos);
     const swappedIds = S.swappedShiftIds();
     main.innerHTML = `
       <div class="admin-head">
-        <div><h2>ตารางเวรนิสิตช่วยงาน</h2><span class="muted small">${S.work.shiftStart}–${S.work.shiftEnd} น. · วันทำงาน ${S.work.workDays.map(d => ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'][d]).join(' ')} · <a href="#/admin/worksettings">ตั้งค่า</a></span></div>
+        <div><h2>ตารางเวรนิสิตช่วยงาน</h2><span class="muted small">${S.shiftsText()} · วันทำงาน ${S.work.workDays.map(d => ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'][d]).join(' ')} · <a href="#/admin/worksettings">ตั้งค่า</a></span></div>
         ${MONTH_NAV(ym, '#/admin/roster')}
       </div>
       <div class="card mb-2 roster-bar">
         <div>${r ? (draft ? `<span class="badge tone-warn">${U.icon('edit')}ฉบับร่าง — กดที่วันเพื่อแก้ไข</span>` : `<span class="badge tone-good">${U.icon('lock')}ยืนยันแล้ว ${U.fmtDateTime(r.confirmedAt)}</span>`) : '<span class="badge tone-neutral">ยังไม่มีตาราง</span>'}
           ${r ? `<small class="muted">${r.shifts.filter(s => s.userId).length} เวร · ${issues.length ? `<span style="color:var(--amber)">พบ ${issues.length} จุดที่ควรตรวจ</span>` : 'ไม่พบปัญหา ✓'}</small>` : ''}</div>
         <div class="flex">
+          <button class="btn btn-ghost btn-sm" id="holBtn">${U.icon('calendar')} วันหยุด${(() => { const n = S.holidays().filter(h => h.date.startsWith(ym)).length; return n ? ` <span class="badge tone-warn">${n}</span>` : ''; })()}</button>
           <button class="btn btn-ghost btn-sm" id="staffBtn">${U.icon('users')} ตั้งจำนวนคน</button>
           ${!r || draft ? `<button class="btn btn-ghost btn-sm" id="genBtn">${U.icon('settings')} ${r ? 'จัดเวรใหม่อัตโนมัติ' : 'สร้างตารางอัตโนมัติ'}</button>` : ''}
           ${draft ? `<button class="btn btn-sm" id="confirmBtn">${U.icon('check')} ยืนยันเวรและแจ้งนิสิต</button>` : ''}
@@ -592,28 +596,28 @@
         </div>
       </div>
       ${r ? `
-      <nav class="tabs mb-2">${POSITIONS.map(p => `<a href="#" data-pos="${p.id}" class="${p.id === pos ? 'active' : ''}">${U.icon(p.icon)}<span>${p.th}</span><small class="muted">${Object.values(S.work.staffing[p.id] || {}).reduce((a, b) => a + b, 0)} คน/วัน</small></a>`).join('')}</nav>
+      <nav class="tabs mb-2">${POSITIONS.map(p => `<a href="#" data-pos="${p.id}" class="${p.id === pos ? 'active' : ''}">${U.icon(p.icon)}<span>${p.th}</span><small class="muted">${S.perDay(p.id)} คน/วัน</small></a>`).join('')}</nav>
       <div class="dash-grid">
         <div class="card span-8 rc-card">
-          <div class="legend mb-2">${Object.keys(need).map(l => `<span>${U.locIcon(l)}${T.locName(l)}${need[l] > 1 ? ` × ${need[l]}` : ''}</span>`).join('')}</div>
+          <div class="legend mb-2">${locsOfPos.map(l => `<span>${U.locIcon(l)}${T.locName(l)}</span>`).join('')}${S.shiftDefs().map(d => `<span>${SH_TAG(d.id)}${d.name} ${d.start}–${d.end} (${S.perDay(pos, d.id)} คน)</span>`).join('')}</div>
           ${calendar(ym, d => {
-            const list = r.shifts.filter(s => s.date === d && s.position === pos);
+            const list = r.shifts.filter(s => s.date === d && s.position === pos).sort(byShift);
             const filled = list.filter(s => s.userId);
-            const work = S.work.workDays.includes(T.weekday(d));
+            const work = S.isWorkDay(d);
             if (!list.length && !work) return '';
-            return `<div class="rc-list">${list.map(s => `<span class="rc-chip ${s.userId ? '' : 'empty'} ${issueIds.has(s.id) ? 'warn' : ''}" title="${U.esc(T.locName(s.location))}${swappedIds.has(s.id) ? ' · แลกเวรแล้ว' : ''}">${U.locIcon(s.location)}${s.userId ? U.avatar(s.userId, 16, 'av-xs') : ''}<span class="nm">${swappedIds.has(s.id) ? '⇄ ' : ''}${s.userId ? U.esc(S.chatName(s.userId)) : 'ว่าง'}</span></span>`).join('')}</div>
+            return `<div class="rc-list">${list.map(s => `<span class="rc-chip shc-${S.shiftDef(s).id} ${s.userId ? '' : 'empty'} ${issueIds.has(s.id) ? 'warn' : ''}" title="${S.shiftLabel(s)} · ${U.esc(T.locName(s.location))}${swappedIds.has(s.id) ? ' · แลกเวรแล้ว' : ''}">${U.locIcon(s.location)}${s.userId ? U.avatar(s.userId, 16, 'av-xs') : ''}<span class="nm">${swappedIds.has(s.id) ? '⇄ ' : ''}${s.userId ? U.esc(S.chatName(s.userId)) : 'ว่าง'}</span></span>`).join('')}</div>
               <span class="rc-count ${filled.length < perDay && work ? 'short' : ''}">${filled.length}/${perDay}</span>`;
           }, true)}
           <p class="small muted mt-2 mb-0">${U.icon('edit')} กดที่วันในปฏิทินเพื่อดูรายชื่อ${draft ? 'และเปลี่ยนคนทำงาน' : ''} — สีของชื่อ = สถานที่</p>
         </div>
         <div class="span-4 grid" style="align-content:start">
           <div class="card"><h3>เวรต่อคน — ฝ่าย${posTh(pos)}</h3>
-            <div class="table-wrap" style="border:0"><table class="table compact"><thead><tr><th>ชื่อ</th><th>รวม</th>${Object.keys(need).map(l => `<th title="${T.locName(l)}" aria-label="${T.locName(l)}">${U.locIcon(l)}</th>`).join('')}</tr></thead>
-            <tbody>${staff.map(a => `<tr><td><span class="who-cell">${U.avatar(a.userId, 22)}${U.esc(S.chatName(a.userId))}</span></td><td><b>${counts[a.userId]?.total || 0}</b></td>${Object.keys(need).map(l => `<td>${counts[a.userId]?.[l] || 0}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีนิสิตในฝ่ายนี้</td></tr>'}</tbody></table></div>
+            <div class="table-wrap" style="border:0"><table class="table compact"><thead><tr><th>ชื่อ</th><th>รวม</th>${S.shiftDefs().map(d => `<th title="${d.name}">${SH_TAG(d.id)}</th>`).join('')}${locsOfPos.map(l => `<th title="${T.locName(l)}" aria-label="${T.locName(l)}">${U.locIcon(l)}</th>`).join('')}</tr></thead>
+            <tbody>${staff.map(a => `<tr><td><span class="who-cell">${U.avatar(a.userId, 22)}${U.esc(S.chatName(a.userId))}</span></td><td><b>${counts[a.userId]?.total || 0}</b></td>${S.shiftDefs().map(d => `<td>${counts[a.userId]?.['sh:' + d.id] || 0}</td>`).join('')}${locsOfPos.map(l => `<td>${counts[a.userId]?.[l] || 0}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="8" class="muted">ไม่มีนิสิตในฝ่ายนี้</td></tr>'}</tbody></table></div>
             ${staff.length < perDay ? `<div class="notice tone-warn small mt-1">${U.icon('alert')}<span>ฝ่ายนี้มีนิสิต ${staff.length} คน แต่ต้องการ ${perDay} คน/วัน</span></div>` : ''}
           </div>
-          <div class="card"><h3>ประวัติการแลกเวร</h3>${(() => { const h = S.swapHistory(ym).filter(x => x.position === pos); const L = (d, l) => `${T.thDate(d, { day: 'numeric', month: 'short' })} ${LOC_SHORT(l)}`;
-            return h.length ? `<div class="swap-hist">${h.map(x => `<div class="sh-row"><span class="sh-ico">⇄</span><span><b>${U.esc(S.chatName(x.userId))}</b> ${x.giveDate ? '⇄' : '→'} <b>${U.esc(S.chatName(x.acceptedUserId))}</b><br><small>${L(x.date, x.location)}${x.giveDate ? ' ↔ ' + L(x.giveDate, x.giveLocation) : ' (รับแทน)'}</small></span><small class="muted">${U.fmtDateTime(x.closedAt)}</small></div>`).join('')}</div>` : '<p class="small muted mb-0">ยังไม่มีการแลกเวรของฝ่ายนี้ในเดือนนี้</p>'; })()}
+          <div class="card"><h3>ประวัติการแลกเวร</h3>${(() => { const h = S.swapHistory(ym).filter(x => x.position === pos); const L = (d, l, sh) => `${T.thDate(d, { day: 'numeric', month: 'short' })} ${sh ? S.shiftDef(sh).name + ' ' : ''}${LOC_SHORT(l)}`;
+            return h.length ? `<div class="swap-hist">${h.map(x => `<div class="sh-row"><span class="sh-ico">⇄</span><span><b>${U.esc(S.chatName(x.userId))}</b> ${x.giveDate ? '⇄' : '→'} <b>${U.esc(S.chatName(x.acceptedUserId))}</b><br><small>${L(x.date, x.location, x.shift)}${x.giveDate ? ' ↔ ' + L(x.giveDate, x.giveLocation, x.giveShift) : ' (รับแทน)'}</small></span><small class="muted">${U.fmtDateTime(x.closedAt)}</small></div>`).join('')}</div>` : '<p class="small muted mb-0">ยังไม่มีการแลกเวรของฝ่ายนี้ในเดือนนี้</p>'; })()}
             <p class="small muted mt-1 mb-0">⇄ ในปฏิทิน = เวรที่นิสิตแลกกันเอง (ยืนยันทั้งสองฝ่ายแล้ว)</p></div>
           <div class="card"><h3>ตรวจตาราง</h3>${posIssues.length ? `<ul class="issue-list">${posIssues.map(i => `<li>${U.icon('alert')}${U.esc(i.text)}</li>`).join('')}</ul>` : `<div class="notice tone-good small">${U.icon('checkc')}ฝ่ายนี้ไม่พบเวรซ้ำ สถานที่ซ้ำติดกัน หรือจำนวนเวรไม่เท่ากัน</div>`}</div>
         </div>
@@ -624,6 +628,7 @@
     U.$$('[data-pos]', main).forEach(a => a.onclick = (e) => { e.preventDefault(); sessionStorage.setItem('roster-pos', a.dataset.pos); rerender(); });
     U.$$('.cal-d[data-date]', main).forEach(c => { c.onclick = () => rosterDay(ym, c.dataset.date, pos, rerender); c.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); c.click(); } }; });
     U.$('#staffBtn').onclick = () => staffingDialog(ym, pos, rerender);
+    U.$('#holBtn').onclick = () => holidayDialog(ym, null, rerender);
     U.$('#genBtn') && (U.$('#genBtn').onclick = () => { if (r && !confirm('จัดเวรใหม่ทั้งเดือน? การแก้ไขด้วยมือจะหายไป')) return; S.generateRoster(ym); U.toast('จัดเวรอัตโนมัติแล้ว ตรวจและแก้ไขได้ก่อนยืนยัน'); rerender(); });
     U.$('#confirmBtn') && (U.$('#confirmBtn').onclick = () => {
       const msg = issues.length ? `ยังมี ${issues.length} จุดที่ควรตรวจ ต้องการยืนยันเลยหรือไม่?` : `ยืนยันตารางเวร${T.thMonth(ym)}? ระบบจะแจ้งนิสิตช่วยงานทุกคนทางระบบและอีเมล`;
@@ -641,92 +646,157 @@
     m.classList.add('roster-day');
     const render = () => {
       const r = S.roster(ym), draft = r.status === 'draft';
-      const need = S.work.staffing[pos] || {};
       const staff = S.staffOf(pos);
       const dayShifts = r.shifts.filter(s => s.date === date);
       const mine = dayShifts.filter(s => s.position === pos);
       const issueIds = new Set(S.rosterIssues(ym).filter(i => i.shift).map(i => i.shift.id));
       const monthCount = (uid) => r.shifts.filter(s => s.userId === uid).length;
       const prevLoc = (uid) => { const p = r.shifts.filter(s => s.userId === uid && s.date < date).sort((a, b) => b.date.localeCompare(a.date))[0]; return p && p.location; };
-      const work = S.work.workDays.includes(T.weekday(date));
-      // จุดที่แสดง: จุดตามตั้งค่าของฝ่าย + จุดที่มีเวรอยู่แล้ว
-      const locs = [...new Set(Object.keys(need).concat(mine.map(s => s.location)))];
+      const work = S.isWorkDay(date), hol = S.holiday(date);
       const label = (a, s, loc) => {
-        const busy = dayShifts.some(x => x.userId === a.userId && x !== s);
+        const busy = dayShifts.find(x => x.userId === a.userId && x !== s);
         const same = pos === 'reception' && prevLoc(a.userId) === loc;
-        return `${S.chatName(a.userId)} · เดือนนี้ ${monthCount(a.userId)} เวร${busy ? ' · ⚠ มีเวรแล้ววันนี้' : ''}${same ? ' · ↻ จุดเดิมเวรก่อน' : ''}`;
+        return `${S.chatName(a.userId)} · เดือนนี้ ${monthCount(a.userId)} เวร${busy ? ` · ⚠ มี${S.shiftDef(busy).name}แล้ววันนี้` : ''}${same ? ' · ↻ จุดเดิมเวรก่อน' : ''}`;
       };
-      const select = (s, loc) => `<select class="input rd-sel" data-id="${s ? s.id : ''}" data-loc="${loc}"><option value="">— ว่าง —</option>${staff.map(a => `<option value="${a.userId}" ${s && s.userId === a.userId ? 'selected' : ''}>${U.esc(label(a, s, loc))}</option>`).join('')}</select>`;
-      const groups = locs.map(loc => {
-        const at = mine.filter(s => s.location === loc);
-        const want = need[loc] || 0;
-        // ยังไม่มีเวรของฝ่ายนี้ในวันนี้เลย → แสดงช่องว่างตามจำนวนที่ตั้งไว้ให้เลือกคนได้ทันที
-        const rows = at.length || mine.length ? at.map(s => ({ s })) : Array.from({ length: want }, () => ({ s: null }));
-        const short = at.filter(s => s.userId).length;
-        return `<div class="rd-group">
-          <div class="rd-head"><span>${U.locIcon(loc)}<b>${T.locName(loc)}</b></span>
-            <small class="${short < want && work ? 'warn-text' : 'muted'}">${short}/${want} คน${!want ? ' (เพิ่มพิเศษ)' : ''}</small></div>
-          ${rows.map((row, i) => {
-            const s = row.s, uid = s ? s.userId : '';
-            return `<div class="rd-row ${s && issueIds.has(s.id) ? 'warn' : ''}">
-              <small class="muted rd-no">${i + 1}</small>${s && s.userId ? U.avatar(s.userId, 28) : '<span class="av av-empty" style="--s:28px"></span>'}
-              ${draft ? select(s, loc) : `<span class="name-chip ${uid ? '' : 'empty'}">${uid ? U.esc(fullName(uid)) : 'ว่าง'}</span>`}
-              ${draft && s ? `<button class="btn btn-ghost btn-icon btn-sm" data-rm="${s.id}" title="ลบช่องนี้" aria-label="ลบช่องนี้">${U.icon('x')}</button>` : ''}
-            </div>`;
-          }).join('')}
-          ${draft ? `<button class="btn btn-ghost btn-sm rd-add" data-add="${loc}">${U.icon('users')} + เพิ่มคนที่จุดนี้</button>` : ''}
+      const select = (s, loc, sh) => `<select class="input rd-sel" data-id="${s ? s.id : ''}" data-loc="${loc}" data-shift="${sh}"><option value="">— ว่าง —</option>${staff.map(a => `<option value="${a.userId}" ${s && s.userId === a.userId ? 'selected' : ''}>${U.esc(label(a, s, loc))}</option>`).join('')}</select>`;
+      // แยกตามกะ → ในแต่ละกะแยกตามจุด (จุดตามตั้งค่าของกะนั้น + จุดที่มีเวรอยู่แล้ว)
+      const blocks = S.shiftDefs().map(def => {
+        const need = S.staffingFor(def.id)[pos] || {};
+        const inShift = mine.filter(s => S.shiftDef(s).id === def.id);
+        const locs = [...new Set(Object.keys(need).concat(inShift.map(s => s.location)))];
+        const total = Object.values(need).reduce((a, b) => a + b, 0), filledAll = inShift.filter(s => s.userId).length;
+        const groups = locs.map(loc => {
+          const at = inShift.filter(s => s.location === loc);
+          const want = need[loc] || 0;
+          // ยังไม่มีเวรของกะนี้ในวันนี้เลย → แสดงช่องว่างตามจำนวนที่ตั้งไว้ให้เลือกคนได้ทันที
+          const rows = at.length || inShift.length ? at.map(s => ({ s })) : Array.from({ length: want }, () => ({ s: null }));
+          const short = at.filter(s => s.userId).length;
+          return `<div class="rd-group">
+            <div class="rd-head"><span>${U.locIcon(loc)}<b>${T.locName(loc)}</b></span>
+              <small class="${short < want && work ? 'warn-text' : 'muted'}">${short}/${want} คน${!want ? ' (เพิ่มพิเศษ)' : ''}</small></div>
+            ${rows.map((row, i) => {
+              const s = row.s, uid = s ? s.userId : '';
+              return `<div class="rd-row ${s && issueIds.has(s.id) ? 'warn' : ''}">
+                <small class="muted rd-no">${i + 1}</small>${s && s.userId ? U.avatar(s.userId, 28) : '<span class="av av-empty" style="--s:28px"></span>'}
+                ${draft ? select(s, loc, def.id) : `<span class="name-chip ${uid ? '' : 'empty'}">${uid ? U.esc(fullName(uid)) : 'ว่าง'}</span>`}
+                ${draft && s ? `<button class="btn btn-ghost btn-icon btn-sm" data-rm="${s.id}" title="ลบช่องนี้" aria-label="ลบช่องนี้">${U.icon('x')}</button>` : ''}
+              </div>`;
+            }).join('')}
+            ${draft ? `<button class="btn btn-ghost btn-sm rd-add" data-add="${loc}" data-shift="${def.id}">${U.icon('users')} + เพิ่มคนที่จุดนี้</button>` : ''}
+          </div>`;
+        }).join('');
+        const otherLocs = LOCATIONS.filter(l => !locs.includes(l.id));
+        return `<div class="rd-shift">
+          <div class="rd-shift-head">${SH_TAG(def.id)}<b>${def.name}</b><span class="muted small">${def.start}–${def.end} น. · สายหลัง ${def.late} น.</span><small class="${filledAll < total && work ? 'warn-text' : 'muted'}">${filledAll}/${total} คน</small></div>
+          <div class="rd-list">${groups || `<p class="muted small mb-0">ไม่มีเวร${def.name}ของฝ่ายนี้ในวันนี้</p>`}</div>
+          ${draft && otherLocs.length ? `<div class="flex mt-1"><select class="input" data-newloc="${def.id}" style="flex:1;min-height:40px">${otherLocs.map(l => `<option value="${l.id}">${l.name}</option>`).join('')}</select><button class="btn btn-soft btn-sm" data-addloc="${def.id}">+ เพิ่มคน${def.name}ที่จุดอื่น</button></div>` : ''}
         </div>`;
       }).join('');
-      const otherLocs = LOCATIONS.filter(l => !locs.includes(l.id));
       U.$('.modal', m).innerHTML = `
-        <div class="flex between mb-1"><div><h3 class="mb-0">${T.thDate(date)}</h3><span class="small muted">${work ? `${S.work.shiftStart}–${S.work.shiftEnd} น.` : 'วันหยุด — เพิ่มเวรพิเศษได้'}</span></div>
+        <div class="flex between mb-1"><div><h3 class="mb-0">${T.thDate(date)}</h3><span class="small muted">${work ? S.shiftsText() : hol ? `วันหยุด: <b>${U.esc(hol.name)}</b> — เพิ่มเวรพิเศษได้` : 'วันหยุดประจำสัปดาห์ — เพิ่มเวรพิเศษได้'}</span></div>
           <button class="btn btn-ghost btn-icon btn-sm" data-close aria-label="ปิด">${U.icon('x')}</button></div>
-        <nav class="tabs mb-2">${POSITIONS.map(p => { const n = dayShifts.filter(s => s.position === p.id && s.userId).length, t = Object.values(S.work.staffing[p.id] || {}).reduce((a, b) => a + b, 0); return `<a href="#" data-dpos="${p.id}" class="${p.id === pos ? 'active' : ''}">${U.icon(p.icon)}<span>${p.th}</span><small class="${n < t && work ? 'warn-text' : 'muted'}">${n}/${t}</small></a>`; }).join('')}</nav>
+        <nav class="tabs mb-2">${POSITIONS.map(p => { const n = dayShifts.filter(s => s.position === p.id && s.userId).length, t = S.perDay(p.id); return `<a href="#" data-dpos="${p.id}" class="${p.id === pos ? 'active' : ''}">${U.icon(p.icon)}<span>${p.th}</span><small class="${n < t && work ? 'warn-text' : 'muted'}">${n}/${t}</small></a>`; }).join('')}</nav>
+        <div class="hol-bar mb-2">${hol ? `<span class="badge tone-warn">${U.icon('calendar')}วันหยุด: ${U.esc(hol.name)}</span><button class="btn btn-ghost btn-sm" id="rdHolEdit">แก้ไข</button><button class="btn btn-ghost btn-sm" id="rdHolDel">ยกเลิกวันหยุด</button>` : `<button class="btn btn-ghost btn-sm" id="rdHolAdd">${U.icon('calendar')} ตั้งวันนี้เป็นวันหยุด</button>`}</div>
         ${draft ? '' : `<div class="notice tone-info small mb-2">${U.icon('lock')}<span>ตารางเดือนนี้ยืนยันแล้ว — กด “ปลดล็อกเพื่อแก้ไข” ที่หน้าตารางเวรก่อนเปลี่ยนคน</span></div>`}
-        <div class="rd-list">${groups || `<p class="muted">ฝ่ายนี้ยังไม่ได้กำหนดจุดปฏิบัติงาน</p>`}</div>
-        ${draft && otherLocs.length ? `<div class="flex mt-2"><select class="input" id="rdNewLoc" style="flex:1;min-height:40px">${otherLocs.map(l => `<option value="${l.id}">${l.name}</option>`).join('')}</select><button class="btn btn-soft btn-sm" id="rdAddLoc">+ เพิ่มคนที่จุดอื่น</button></div>` : ''}
-        <p class="small muted mt-2 mb-0">ปรับเฉพาะวันนี้ได้ตามหน้างาน · จำนวนมาตรฐานของทุกวันตั้งที่ปุ่ม “ตั้งจำนวนคน”${pos === 'reception' ? ' · ↻ = อยู่จุดเดิมกับเวรก่อนหน้า' : ''}</p>`;
+        ${blocks}
+        <p class="small muted mt-2 mb-0">ปรับเฉพาะวันนี้ได้ตามหน้างาน · 1 คนทำได้ 1 กะต่อวัน · จำนวนมาตรฐานของทุกวันตั้งที่ปุ่ม “ตั้งจำนวนคน”${pos === 'reception' ? ' · ↻ = อยู่จุดเดิมกับเวรก่อนหน้า' : ''}</p>`;
       const changed = (msg) => { U.toast(msg); render(); onChange(); };
       const run = (fn, msg) => { try { fn(); changed(msg); } catch (e) { U.toast(e.message, true); } };
       U.$$('[data-dpos]', m).forEach(a => a.onclick = (e) => { e.preventDefault(); pos = a.dataset.dpos; sessionStorage.setItem('roster-pos', pos); render(); onChange(); });
       U.$$('.rd-sel', m).forEach(sel => sel.onchange = () => run(() => {
         if (sel.dataset.id) S.updateShift(ym, sel.dataset.id, { userId: sel.value });
-        else if (sel.value) S.addShift(ym, { date, position: pos, location: sel.dataset.loc, userId: sel.value });
+        else if (sel.value) S.addShift(ym, { date, shift: sel.dataset.shift, position: pos, location: sel.dataset.loc, userId: sel.value });
       }, 'บันทึกการเปลี่ยนเวรแล้ว'));
       U.$$('[data-rm]', m).forEach(b => b.onclick = () => run(() => S.removeShift(ym, b.dataset.rm), 'ลบช่องเวรแล้ว'));
-      U.$$('[data-add]', m).forEach(b => b.onclick = () => run(() => S.addShift(ym, { date, position: pos, location: b.dataset.add, userId: '' }), 'เพิ่มช่องแล้ว — เลือกคนได้เลย'));
-      U.$('#rdAddLoc', m) && (U.$('#rdAddLoc', m).onclick = () => run(() => S.addShift(ym, { date, position: pos, location: U.$('#rdNewLoc', m).value, userId: '' }), 'เพิ่มจุดแล้ว — เลือกคนได้เลย'));
+      const holDone = () => { render(); onChange(); };
+      U.$('#rdHolAdd', m) && (U.$('#rdHolAdd', m).onclick = () => holidayDialog(ym, { date }, holDone));
+      U.$('#rdHolEdit', m) && (U.$('#rdHolEdit', m).onclick = () => holidayDialog(ym, Object.assign({ date, edit: true }, hol), holDone));
+      U.$('#rdHolDel', m) && (U.$('#rdHolDel', m).onclick = () => { if (confirm(`ยกเลิกวันหยุด “${hol.name}”? วันนี้จะกลับเป็นวันทำงาน (เวรที่ลบไปแล้วไม่กลับมาเอง — เพิ่มคนหรือจัดเวรใหม่ได้)`)) run(() => S.removeHoliday(date), 'ยกเลิกวันหยุดแล้ว'); });
+      U.$$('[data-add]', m).forEach(b => b.onclick = () => run(() => S.addShift(ym, { date, shift: b.dataset.shift, position: pos, location: b.dataset.add, userId: '' }), 'เพิ่มช่องแล้ว — เลือกคนได้เลย'));
+      U.$$('[data-addloc]', m).forEach(b => b.onclick = () => run(() => S.addShift(ym, { date, shift: b.dataset.addloc, position: pos, location: U.$(`[data-newloc="${b.dataset.addloc}"]`, m).value, userId: '' }), 'เพิ่มจุดแล้ว — เลือกคนได้เลย'));
     };
     render();
   }
 
-  /* ตั้งจำนวนคนมาตรฐานต่อจุดต่อวัน ของแต่ละฝ่าย (ใช้ตอนจัดเวรอัตโนมัติ) */
+  /* วันหยุด: แอดมินเพิ่ม/แก้ไข/ลบ — จัดเวรอัตโนมัติจะข้ามวันหยุด
+     preset = { date } (ตั้งวันนี้เป็นวันหยุด) หรือ { date, name, edit: true } (แก้ไขวันหยุดเดิม) */
+  function holidayDialog(ym, preset, onSaved) {
+    const m = U.modal('');
+    let year = (preset && preset.date || ym).slice(0, 4);
+    let form = preset ? { date: preset.date, name: preset.name || '', old: preset.edit ? preset.date : null } : { date: '', name: '', old: null };
+    const render = () => {
+      const list = S.holidays().filter(h => h.date.startsWith(year));
+      const r = form.date && S.roster(form.date.slice(0, 7));
+      U.$('.modal', m).innerHTML = `
+        <div class="flex between mb-1"><h3 class="mb-0">${U.icon('calendar')} วันหยุด</h3><button class="btn btn-ghost btn-icon btn-sm" data-close aria-label="ปิด">${U.icon('x')}</button></div>
+        <p class="small muted">วันหยุดจะแสดงในตารางเวรของทุกคน และการจัดเวรอัตโนมัติจะไม่จัดเวรในวันนั้น</p>
+        <form id="holForm" class="hol-form">
+          <div class="field"><label for="hd">วันที่</label><input class="input" type="date" id="hd" name="date" required value="${form.date}"></div>
+          <div class="field"><label for="hn">ชื่อวันหยุด</label><input class="input" id="hn" name="name" required maxlength="80" list="holNames" placeholder="เช่น วันขึ้นปีใหม่ / ปิดปรับปรุงสระ" value="${U.esc(form.name)}">
+            <datalist id="holNames">${['วันขึ้นปีใหม่', 'วันสิ้นปี', 'วันมาฆบูชา', 'วันจักรี', 'วันสงกรานต์', 'วันแรงงาน', 'วันฉัตรมงคล', 'วันวิสาขบูชา', 'วันอาสาฬหบูชา', 'วันเข้าพรรษา', 'วันเฉลิมพระชนมพรรษา', 'วันแม่แห่งชาติ', 'วันปิยมหาราช', 'วันพ่อแห่งชาติ', 'วันรัฐธรรมนูญ', 'วันหยุดชดเชย', 'ปิดภาคเรียน', 'ปิดปรับปรุงสถานที่'].map(n => `<option value="${n}">`).join('')}</datalist></div>
+          <div class="hol-actions">${form.old ? '<button type="button" class="btn btn-ghost btn-sm" id="holCancel">ยกเลิกการแก้ไข</button>' : ''}<button class="btn btn-sm">${form.old ? 'บันทึกการแก้ไข' : '+ เพิ่มวันหยุด'}</button></div>
+        </form>
+        ${r && r.status === 'confirmed' ? `<div class="notice tone-warn small mt-1">${U.icon('alert')}<span>ตาราง${T.thMonth(form.date.slice(0, 7))}ยืนยันแล้ว — เวรวันนั้นจะยังอยู่ ถ้าต้องการลบ ให้ปลดล็อกตารางแล้วลบช่องเวรหรือจัดเวรใหม่</span></div>` : r ? `<div class="notice tone-info small mt-1">${U.icon('calendar')}<span>ตาราง${T.thMonth(form.date.slice(0, 7))}เป็นฉบับร่าง — ระบบจะลบเวรของวันนั้นออกให้</span></div>` : ''}
+        <div class="flex between mt-2 mb-1"><b>วันหยุดปี ${+year + 543}</b><span class="flex"><button class="btn btn-ghost btn-icon btn-sm" data-y="-1" aria-label="ปีก่อน">${U.icon('back')}</button><button class="btn btn-ghost btn-icon btn-sm" data-y="1" aria-label="ปีถัดไป">${U.icon('arrow')}</button></span></div>
+        <div class="hol-list">${list.length ? list.map(h => `<div class="hol-row ${h.date === form.old ? 'editing' : ''}">
+            <span class="date-chip"><b>${+h.date.slice(8)}</b><small>${T.thDate(h.date, { month: 'short' })}</small></span>
+            <span><b>${U.esc(h.name)}</b><small class="muted">${T.thDate(h.date, { weekday: 'long' })}${S.work.workDays.includes(T.weekday(h.date)) ? '' : ' · ตรงกับวันหยุดประจำสัปดาห์'}</small></span>
+            <span class="flex" style="flex-wrap:nowrap"><button class="btn btn-ghost btn-sm" data-edit="${h.date}">แก้ไข</button><button class="btn btn-ghost btn-icon btn-sm" data-del="${h.date}" aria-label="ลบ ${U.esc(h.name)}">${U.icon('x')}</button></span>
+          </div>`).join('') : '<p class="muted small mb-0">ยังไม่มีวันหยุดในปีนี้</p>'}</div>`;
+      const f = U.$('#holForm', m);
+      f.date.onchange = () => { form.date = f.date.value; form.name = f.name.value; render(); };
+      U.$$('[data-y]', m).forEach(b => b.onclick = () => { year = String(+year + +b.dataset.y); render(); });
+      U.$('#holCancel', m) && (U.$('#holCancel', m).onclick = () => { form = { date: '', name: '', old: null }; render(); });
+      U.$$('[data-edit]', m).forEach(b => b.onclick = () => { const h = S.holiday(b.dataset.edit); form = { date: b.dataset.edit, name: h.name, old: b.dataset.edit }; render(); U.$('#hn', m).focus(); });
+      U.$$('[data-del]', m).forEach(b => b.onclick = () => {
+        const h = S.holiday(b.dataset.del);
+        if (!confirm(`ลบวันหยุด “${h.name}” (${T.thDate(b.dataset.del)})? วันนั้นจะกลับเป็นวันทำงาน`)) return;
+        try { S.removeHoliday(b.dataset.del); if (form.old === b.dataset.del) form = { date: '', name: '', old: null }; U.toast('ลบวันหยุดแล้ว'); render(); onSaved(); } catch (e) { U.toast(e.message, true); }
+      });
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        try {
+          const res = S.setHoliday(f.date.value, f.name.value, form.old);
+          U.toast(`${form.old ? 'แก้ไข' : 'เพิ่ม'}วันหยุด “${res.name}” แล้ว${res.removed ? ` — ลบเวรในฉบับร่าง ${res.removed} ช่อง` : ''}${res.kept ? ` — ตารางยืนยันแล้วยังมีเวร ${res.kept} คนในวันนั้น` : ''}`);
+          year = res.date.slice(0, 4); form = { date: '', name: '', old: null }; render(); onSaved();
+        } catch (err) { U.toast(err.message, true); }
+      };
+    };
+    render();
+  }
+
+  /* ตั้งจำนวนคนมาตรฐานต่อจุดต่อวัน แยกกะ แยกฝ่าย (ใช้ตอนจัดเวรอัตโนมัติ) */
   function staffingDialog(ym, pos, onSaved) {
     const m = U.modal('');
-    const draftStaff = JSON.parse(JSON.stringify(S.work.staffing));
+    const draft = { morning: JSON.parse(JSON.stringify(S.staffingFor('morning'))), afternoon: JSON.parse(JSON.stringify(S.staffingFor('afternoon'))) };
+    let sh = sessionStorage.getItem('staff-shift') === 'morning' ? 'morning' : 'afternoon';
+    const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
     const render = () => {
       const r = S.roster(ym);
-      const rows = draftStaff[pos] || (draftStaff[pos] = {});
-      const total = Object.values(rows).reduce((a, b) => a + b, 0), have = S.staffOf(pos).length;
+      const rows = draft[sh][pos] || (draft[sh][pos] = {});
+      const total = sum(rows), both = sum(draft.morning[pos]) + sum(draft.afternoon[pos]), have = S.staffOf(pos).length;
+      const def = S.shiftDef(sh);
       U.$('.modal', m).innerHTML = `
         <div class="flex between mb-1"><h3 class="mb-0">ตั้งจำนวนคนต่อวัน</h3><button class="btn btn-ghost btn-icon btn-sm" data-close aria-label="ปิด">${U.icon('x')}</button></div>
-        <p class="small muted">จำนวนมาตรฐานที่ใช้จัดเวรอัตโนมัติทุกวันทำงาน — ถ้าเฉพาะบางวันต้องการมาก/น้อยกว่านี้ ให้ปรับในหน้าต่างของวันนั้น</p>
-        <nav class="tabs mb-2">${POSITIONS.map(p => `<a href="#" data-spos="${p.id}" class="${p.id === pos ? 'active' : ''}">${U.icon(p.icon)}<span>${p.th}</span><small class="muted">${Object.values(draftStaff[p.id] || {}).reduce((a, b) => a + b, 0)}</small></a>`).join('')}</nav>
+        <p class="small muted">จำนวนมาตรฐานที่ใช้จัดเวรอัตโนมัติทุกวันทำงาน แยกตามกะ — ถ้าเฉพาะบางวันต้องการมาก/น้อยกว่านี้ ให้ปรับในหน้าต่างของวันนั้น</p>
+        <div class="seg mb-2" role="tablist">${S.shiftDefs().map(d => `<button type="button" class="seg-btn ${d.id === sh ? 'active' : ''}" data-sh="${d.id}">${SH_TAG(d.id)} ${d.name} <small>${d.start}–${d.end}</small></button>`).join('')}</div>
+        <nav class="tabs mb-2">${POSITIONS.map(p => `<a href="#" data-spos="${p.id}" class="${p.id === pos ? 'active' : ''}">${U.icon(p.icon)}<span>${p.th}</span><small class="muted">${sum(draft[sh][p.id])}</small></a>`).join('')}</nav>
         <div class="st-list">${LOCATIONS.map(l => `<div class="st-row ${rows[l.id] ? 'on' : ''}">
           <span>${U.locIcon(l.id)}${l.name}</span>
           <span class="stepper-n"><button class="btn btn-ghost btn-icon btn-sm" data-dec="${l.id}" aria-label="ลด">−</button><b>${rows[l.id] || 0}</b><button class="btn btn-ghost btn-icon btn-sm" data-inc="${l.id}" aria-label="เพิ่ม">+</button></span>
         </div>`).join('')}</div>
-        <div class="notice ${total > have ? 'tone-warn' : 'tone-neutral'} small mt-2">${U.icon(total > have ? 'alert' : 'users')}<span>ฝ่าย${posTh(pos)}: ต้องการ <b>${total}</b> คน/วัน · มีนิสิต ${have} คน${total > have ? ' — ไม่พอ บางช่องจะว่าง' : ` · แต่ละคนทำงานเฉลี่ย ~${have ? Math.round(total / have * S.work.workDays.length * 10) / 10 : 0} วัน/สัปดาห์`}</span></div>
+        <div class="notice ${both > have ? 'tone-warn' : 'tone-neutral'} small mt-2">${U.icon(both > have ? 'alert' : 'users')}<span>ฝ่าย${posTh(pos)} ${def.name}: <b>${total}</b> คน/วัน · รวมทั้ง 2 กะ <b>${both}</b> คน/วัน · มีนิสิต ${have} คน${both > have ? ' — ไม่พอ (1 คนทำได้ 1 กะต่อวัน) บางช่องจะว่าง' : ` · แต่ละคนทำงานเฉลี่ย ~${have ? Math.round(both / have * S.work.workDays.length * 10) / 10 : 0} วัน/สัปดาห์`}</span></div>
         <div class="form-actions mt-2" style="border:0;padding-top:8px">
           <button class="btn btn-ghost" data-close>ยกเลิก</button>
           <div class="right">${r && r.status === 'draft' ? `<button class="btn btn-soft" id="stSaveGen">บันทึก + จัดเวร${T.thMonth(ym)}ใหม่</button>` : ''}<button class="btn" id="stSave">บันทึก</button></div>
         </div>`;
+      U.$$('[data-sh]', m).forEach(b => b.onclick = () => { sh = b.dataset.sh; sessionStorage.setItem('staff-shift', sh); render(); });
       U.$$('[data-spos]', m).forEach(a => a.onclick = (e) => { e.preventDefault(); pos = a.dataset.spos; render(); });
       U.$$('[data-inc]', m).forEach(b => b.onclick = () => { rows[b.dataset.inc] = Math.min(10, (rows[b.dataset.inc] || 0) + 1); render(); });
       U.$$('[data-dec]', m).forEach(b => b.onclick = () => { const k = b.dataset.dec; rows[k] = Math.max(0, (rows[k] || 0) - 1); if (!rows[k]) delete rows[k]; render(); });
       const save = (regen) => {
         try {
-          S.saveWorkSettings({ staffing: draftStaff });
+          S.saveWorkSettings({ staffing: draft.afternoon, staffingMorning: draft.morning });
           if (regen) S.generateRoster(ym);
           m.remove(); U.toast(regen ? 'บันทึกและจัดเวรใหม่แล้ว' : 'บันทึกจำนวนคนแล้ว — มีผลกับการจัดเวรครั้งถัดไป'); onSaved();
         } catch (e) { U.toast(e.message, true); }
@@ -795,7 +865,7 @@
       </div>
       <div class="kpis">
         <div class="kpi"><div class="label">${U.icon('checkc')}รายการลงเวลา</div><div class="value">${inRange.length}</div><div class="delta">${new Set(inRange.map(r => r.userId)).size} คน</div></div>
-        <div class="kpi"><div class="label">${U.icon('clock')}มาสาย</div><div class="value">${late}</div><div class="delta">หลัง ${S.work.lateAfter} น.</div></div>
+        <div class="kpi"><div class="label">${U.icon('clock')}มาสาย</div><div class="value">${late}</div><div class="delta">หลังเวลาเข้ากะ (${S.shiftDefs().map(d => d.late).join(' / ')} น.)</div></div>
         <div class="kpi"><div class="label">${U.icon('globe')}นอกพื้นที่</div><div class="value">${outside}</div><div class="delta">รัศมี ${S.work.geo.radius} ม.</div></div>
         <div class="kpi"><div class="label">${U.icon('eye')}รอตรวจภาพ</div><div class="value">${pend.length}</div><div class="delta">ใบหน้าไม่ตรง/ส่งภาพเอง/ลงทะเบียนใหม่</div></div>
         <div class="kpi"><div class="label">${U.icon('shield')}ตรวจแล้ว</div><div class="value">${checked}<small> / ${scans.length}</small></div><div class="delta">${rejected ? `ไม่ผ่าน ${rejected} ครั้ง` : 'ไม่มีรายการไม่ผ่าน'}</div></div>
@@ -902,7 +972,7 @@
     const wb = new ExcelJS.Workbook();
     wb.creator = 'ศูนย์กีฬาสิรินธร'; wb.created = new Date();
     const dates = [];
-    for (let d = from; d <= to; d = T.dateKey(Date.parse(d + 'T12:00:00+07:00') + 864e5)) if (!workOnly || S.work.workDays.includes(T.weekday(d))) dates.push(d);
+    for (let d = from; d <= to; d = T.dateKey(Date.parse(d + 'T12:00:00+07:00') + 864e5)) if (!workOnly || S.isWorkDay(d)) dates.push(d);
     const today = T.dateKey();
     const font = (o = {}) => Object.assign({ name: 'TH SarabunPSK', size: 14 }, o);
     const thin = { style: 'thin', color: { argb: 'FF000000' } };
@@ -946,8 +1016,8 @@
         const roster = S.roster(d.slice(0, 7));
         const sched = pos === 'job' ? [] : (roster && roster.status === 'confirmed' ? roster.shifts.filter(s => s.date === d && s.position === pos && s.userId) : []);
         const people = [];
-        sched.forEach(s => { if (!people.some(p => p.userId === s.userId)) people.push({ userId: s.userId, rec: recs.find(r => r.userId === s.userId) }); });
-        recs.forEach(r => { if (!people.some(p => p.userId === r.userId && (pos !== 'job' || p.rec === r))) people.push({ userId: r.userId, rec: r }); });
+        sched.slice().sort(byShift).forEach(s => { if (!people.some(p => p.userId === s.userId)) people.push({ userId: s.userId, sh: S.shiftDef(s).name, rec: recs.find(r => r.userId === s.userId) }); });
+        recs.forEach(r => { if (!people.some(p => p.userId === r.userId && (pos !== 'job' || p.rec === r))) people.push({ userId: r.userId, sh: pos === 'job' ? '' : S.shiftDef(r.shift || 'afternoon').name, rec: r }); });
         const n = Math.max(MIN_ROWS, people.length), parts = Math.ceil(n / PER_PAGE);
         const worked = people.filter(p => p.rec).length;
         for (let part = 1; part <= parts; part++) {
@@ -957,7 +1027,7 @@
             const p = people[i], r = ws.getRow(row), rec = p?.rec;
             const late = rec ? S.lateMinutes(rec) : 0;
             const absent = p && !rec && d < today;
-            r.values = [i + 1, p ? fullName(p.userId) + (pos === 'job' && rec ? ` (${rec.title})` : '') : '',
+            r.values = [i + 1, p ? fullName(p.userId) + (pos === 'job' && rec ? ` (${rec.title})` : p.sh ? ` (${p.sh})` : '') : '',
               rec ? xlScan(rec.in) : '', rec ? T.timeOf(rec.in.ts) : (absent ? 'ขาดงาน' : ''),
               rec?.out ? xlScan(rec.out) : '', rec?.out ? T.timeOf(rec.out.ts) : '',
               rec?.out ? dur(recMinutes(rec)) : '', null];
@@ -1106,15 +1176,18 @@
         <div class="card span-6">
           <h3>วันและเวลาทำงาน</h3>
           <div class="field"><span class="label">วันทำงาน</span><div class="checks">${days.map((d, i) => `<label><input type="checkbox" name="workDays" value="${i}" ${w.workDays.includes(i) ? 'checked' : ''}>${d}</label>`).join('')}</div></div>
+          <span class="label">กะทำงาน</span>
+          <div class="table-wrap mb-2" style="border:0"><table class="table compact"><thead><tr><th>กะ</th><th>เริ่มงาน</th><th>เลิกงาน</th><th>นับว่ามาสายหลัง</th></tr></thead>
+          <tbody>${w.shifts.map(d => `<tr><td>${SH_TAG(d.id)} <b>${d.name}</b></td>
+            <td><input class="input" type="time" name="sh-${d.id}-start" value="${d.start}" aria-label="${d.name} เริ่มงาน" required></td>
+            <td><input class="input" type="time" name="sh-${d.id}-end" value="${d.end}" aria-label="${d.name} เลิกงาน" required></td>
+            <td><input class="input" type="time" name="sh-${d.id}-late" value="${d.late}" aria-label="${d.name} นับว่ามาสายหลัง" required></td></tr>`).join('')}</tbody></table></div>
           <div class="form-grid">
-            <div class="field"><label for="ws1">เริ่มงาน</label><input class="input" type="time" id="ws1" name="shiftStart" value="${w.shiftStart}"></div>
-            <div class="field"><label for="ws2">เลิกงาน</label><input class="input" type="time" id="ws2" name="shiftEnd" value="${w.shiftEnd}"></div>
-            <div class="field"><label for="ws3">นับว่ามาสายหลัง</label><input class="input" type="time" id="ws3" name="lateAfter" value="${w.lateAfter}"></div>
             <div class="field"><label for="ws4">ส่งแจ้งเตือนเวรประจำวัน</label><input class="input" type="time" id="ws4" name="reminderTime" value="${w.reminderTime}"></div>
           </div>
-          <h3 class="mt-2">จำนวนคนต่อจุดต่อวัน</h3>
+          ${w.shifts.map(d => `<h3 class="mt-2">${SH_TAG(d.id)} จำนวนคนต่อจุดต่อวัน — ${d.name}</h3>
           <div class="table-wrap" style="border:0"><table class="table compact"><thead><tr><th>ฝ่าย</th>${LOCATIONS.map(l => `<th>${l.short}</th>`).join('')}</tr></thead>
-          <tbody>${POSITIONS.map(p => `<tr><td>${p.th}</td>${LOCATIONS.map(l => `<td><input class="input staff-n" type="number" min="0" max="10" name="st-${p.id}-${l.id}" value="${(w.staffing[p.id] || {})[l.id] || 0}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+          <tbody>${POSITIONS.map(p => `<tr><td>${p.th}</td>${LOCATIONS.map(l => `<td><input class="input staff-n" type="number" min="0" max="10" name="st-${d.id}-${p.id}-${l.id}" value="${(S.staffingFor(d.id)[p.id] || {})[l.id] || 0}" aria-label="${d.name} ${p.th} ${l.short}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('')}
         </div>
         <div class="card span-6">
           <h3>พื้นที่ลงเวลา (GPS)</h3>
@@ -1147,13 +1220,15 @@
     });
     U.$('#wsForm').onsubmit = (e) => {
       e.preventDefault(); const f = e.target;
-      const staffing = {};
-      POSITIONS.forEach(p => { staffing[p.id] = {}; LOCATIONS.forEach(l => { const n = +f[`st-${p.id}-${l.id}`].value; if (n > 0) staffing[p.id][l.id] = n; }); });
+      const staffOf = (sh) => { const o = {}; POSITIONS.forEach(p => { o[p.id] = {}; LOCATIONS.forEach(l => { const n = +f[`st-${sh}-${p.id}-${l.id}`].value; if (n > 0) o[p.id][l.id] = Math.min(10, n); }); }); return o; };
+      const shifts = S.shiftDefs().map(d => ({ id: d.id, name: d.name, start: f[`sh-${d.id}-start`].value, end: f[`sh-${d.id}-end`].value, late: f[`sh-${d.id}-late`].value }));
+      const bad = shifts.find(d => !d.start || !d.end || d.end <= d.start || !d.late);
+      if (bad) return U.toast(`${bad.name}: เวลาเลิกงานต้องหลังเวลาเริ่มงาน`, true);
       const lat = parseFloat(f.lat.value), lng = parseFloat(f.lng.value);
       if (!isFinite(lat) || !isFinite(lng)) return U.toast('พิกัดไม่ถูกต้อง', true);
       S.saveWorkSettings({
-        workDays: U.$$('input[name=workDays]:checked', f).map(i => +i.value), shiftStart: f.shiftStart.value, shiftEnd: f.shiftEnd.value,
-        lateAfter: f.lateAfter.value, reminderTime: f.reminderTime.value, staffing, geo: { lat, lng, radius: +f.radius.value },
+        workDays: U.$$('input[name=workDays]:checked', f).map(i => +i.value), shifts,
+        reminderTime: f.reminderTime.value, staffing: staffOf('afternoon'), staffingMorning: staffOf('morning'), geo: { lat, lng, radius: +f.radius.value },
         allowOutside: f.allowOutside.checked, faceThreshold: +f.faceThreshold.value, signerTitle: f.signerTitle.value.trim()
       });
       U.toast('บันทึกการตั้งค่าแล้ว — ตารางเวรที่สร้างใหม่จะใช้ค่านี้');
