@@ -45,19 +45,148 @@
   }
 
   /* ---- service worker (เฉพาะแอป) ---- */
+  /* ---- อัปเดตเวอร์ชันแอปเป็นขั้นตอน ----
+     1) ตรวจพบ → ดาวน์โหลดเบื้องหลัง (แถบ "กำลังดาวน์โหลด…")
+     2) พร้อม → หน้าต่าง "มีเวอร์ชันใหม่" + มีอะไรใหม่ (app/version.json) · กด "อัปเดตตอนนี้" หรือ "ภายหลัง"
+     3) อัปเดต: ดาวน์โหลดแล้ว ✓ → บันทึกข้อมูลที่ค้างส่ง → ติดตั้ง → เปิดแอปใหม่
+     4) เปิดแอปใหม่แล้ว → "อัปเดตเรียบร้อย" แจ้งครั้งเดียว */
+  const VER = window.APP_VERSION || null, DONE_KEY = 'ssc-updated';
+  const upd = { reg: null, waiting: null, info: null, busy: false, later: false };
+  window.AppUpdate = { version: VER, check: () => checkNow(true) };
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const verText = (v) => v && v.date ? v.date : '';
+  async function fetchInfo() {
+    try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) return await r.json(); } catch (e) {}
+    return null;
+  }
+  /* อย่าขัดจังหวะ: กำลังสแกนหน้า กรอกฟอร์มในหน้าต่าง หรือพิมพ์อยู่ */
+  const interrupting = () => !!document.querySelector('.modal-back, .wz-back, video') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName || '');
+  function readyBar() {
+    banner(`<span class="upd-bar">${U.icon('download')}<span><b>เวอร์ชันใหม่พร้อมแล้ว</b>${upd.info ? esc2(verText(upd.info)) : 'แตะเพื่อดูรายละเอียด'}</span></span><button type="button" class="btn btn-sm" data-go>อัปเดต</button>`, () => offerDialog());
+  }
+  const esc2 = (s) => U.esc(String(s || ''));
+  function notesHtml(info) {
+    const n = info && Array.isArray(info.notes) ? info.notes : [];
+    return n.length ? `<div class="upd-new"><b>มีอะไรใหม่</b><ul>${n.map(x => `<li>${U.icon('check')}<span>${esc2(x)}</span></li>`).join('')}</ul></div>` : '';
+  }
+  function offerDialog() {
+    if (upd.busy || document.querySelector('.upd-back')) return;
+    document.querySelectorAll('.app-banner').forEach(x => x.remove());
+    const back = U.modal(`<div class="upd" id="upd">
+      <div class="upd-head"><img src="${iconSrc}" alt=""><div><b>มีเวอร์ชันใหม่ของแอป</b><small>${upd.info ? 'เวอร์ชัน ' + esc2(verText(upd.info)) : 'นิสิตช่วยงาน SSC'}</small></div></div>
+      ${notesHtml(upd.info)}
+      <p class="upd-hint">${U.icon('shield')}<span>ใช้เวลาไม่ถึง 10 วินาที ข้อมูลและการเข้าสู่ระบบยังอยู่ครบ — ระบบจะบันทึกข้อมูลที่ค้างส่งให้ก่อนอัปเดต</span></p>
+      <div class="upd-nav"><button type="button" class="btn btn-ghost" data-later>ภายหลัง</button><button type="button" class="btn" data-now>${U.icon('download')} อัปเดตตอนนี้</button></div>
+    </div>`);
+    back.classList.add('upd-back');
+    // แตะพื้นหลัง: ระหว่างอัปเดตปิดไม่ได้ · ก่อนเริ่ม = "ภายหลัง"
+    back.addEventListener('click', (e) => { if (e.target !== back) return; if (upd.busy) e.stopImmediatePropagation(); else { upd.later = true; setTimeout(readyBar, 0); } }, true);
+    back.querySelector('[data-later]').onclick = () => { back.remove(); upd.later = true; readyBar(); };
+    back.querySelector('[data-now]').onclick = () => run(back);
+  }
+  async function run(back) {
+    upd.busy = true;
+    const box = back.querySelector('#upd');
+    const STEPS = ['ดาวน์โหลดเวอร์ชันใหม่', 'บันทึกข้อมูลที่ค้างส่ง', 'ติดตั้งเวอร์ชันใหม่', 'เปิดแอปใหม่'];
+    let at = 0, note = '';
+    const draw = () => {
+      box.innerHTML = `<div class="upd-head"><img src="${iconSrc}" alt=""><div><b>กำลังอัปเดตแอป</b><small>ขั้นตอนที่ ${Math.min(at + 1, STEPS.length)} จาก ${STEPS.length} · กรุณาอย่าปิดแอป</small></div></div>
+        <div class="upd-prog"><i style="width:${Math.round(at / STEPS.length * 100)}%"></i></div>
+        <ol class="upd-steps">${STEPS.map((t, k) => `<li class="${k < at ? 'done' : k === at ? 'now' : ''}"><span class="upd-dot">${k < at ? U.icon('check') : k === at ? '<i class="upd-spin"></i>' : k + 1}</span><span>${t}${k === at && note ? `<small>${esc2(note)}</small>` : ''}</span></li>`).join('')}</ol>`;
+    };
+    const step = async (fn, min) => { draw(); await Promise.all([fn(), sleep(min)]); at++; note = ''; draw(); };
+    try {
+      await step(async () => { if (!upd.waiting) await waitInstalled(15000); }, 500);
+      await step(async () => {
+        if (Store.busy && Store.busy()) { note = `ส่งข้อมูล ${Store.busy()} รายการ…`; draw(); }
+        await Promise.race([Store.flush ? Store.flush() : null, sleep(20000)]);
+      }, 600);
+      await step(async () => {
+        const w = upd.waiting || (upd.reg && upd.reg.waiting);
+        if (!w) throw new Error('nowaiting');
+        const changed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
+        w.postMessage('skipWaiting');
+        await Promise.race([changed, sleep(8000)]);
+      }, 600);
+      try { localStorage.setItem(DONE_KEY, JSON.stringify(upd.info || { date: '' })); } catch (e) {}
+      draw(); await sleep(400);
+      location.reload();
+    } catch (e) {
+      upd.busy = false;
+      box.innerHTML = `<div class="upd-head"><img src="${iconSrc}" alt=""><div><b>อัปเดตไม่สำเร็จ</b><small>ตรวจสอบอินเทอร์เน็ต แล้วลองอีกครั้ง</small></div></div>
+        <div class="upd-nav"><button type="button" class="btn btn-ghost" data-close>ปิด</button><button type="button" class="btn" data-retry>ลองอีกครั้ง</button></div>`;
+      box.querySelector('[data-close]').onclick = () => { back.remove(); readyBar(); };
+      box.querySelector('[data-retry]').onclick = () => { back.remove(); checkNow(false).then(() => upd.waiting ? offerDialog() : location.reload()); };
+    }
+  }
+  function waitInstalled(ms) {
+    return new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error('timeout')), ms);
+      const iv = setInterval(() => { if (upd.reg && upd.reg.waiting) { upd.waiting = upd.reg.waiting; clearInterval(iv); clearTimeout(t); res(); } }, 300);
+    });
+  }
+  async function found(w) {
+    upd.waiting = w;
+    upd.info = await fetchInfo();
+    if (upd.busy) return;
+    if (upd.later || interrupting()) readyBar(); else offerDialog();
+  }
+  /* แจ้งผลหลังเปิดแอปเวอร์ชันใหม่ (ครั้งเดียว) */
+  function showDone() {
+    let info = null;
+    try { info = JSON.parse(localStorage.getItem(DONE_KEY) || 'null'); localStorage.removeItem(DONE_KEY); } catch (e) {}
+    if (!info) return;
+    const back = U.modal(`<div class="upd">
+      <div class="upd-ok">${U.icon('check')}</div>
+      <h3 class="upd-title">อัปเดตเรียบร้อยแล้ว</h3>
+      <p class="muted small" style="text-align:center">${VER ? 'เวอร์ชัน ' + esc2(verText(VER)) : ''}</p>
+      ${notesHtml(info)}
+      <div class="upd-nav one"><button type="button" class="btn btn-block" data-close>เริ่มใช้งาน</button></div>
+    </div>`);
+    back.classList.add('upd-back');
+  }
+  let lastCheck = 0;
+  async function checkNow(manual) {
+    if (!upd.reg) { if (manual) U.toast('ตรวจหาอัปเดตไม่ได้ในขณะนี้'); return; }
+    lastCheck = Date.now();
+    if (manual) U.toast('กำลังตรวจหาเวอร์ชันใหม่…');
+    try { await upd.reg.update(); } catch (e) { if (manual) U.toast('ตรวจหาอัปเดตไม่ได้ — ตรวจสอบอินเทอร์เน็ต'); return; }
+    await sleep(manual ? 1500 : 0);
+    if (upd.reg.waiting) { if (!upd.waiting) await found(upd.reg.waiting); else if (manual) offerDialog(); }
+    else if (upd.reg.installing) { if (manual) U.toast('กำลังดาวน์โหลดเวอร์ชันใหม่…'); }
+    else if (manual) U.toast('ใช้เวอร์ชันล่าสุดอยู่แล้ว ✓');
+  }
   if (PWA && 'serviceWorker' in navigator) {
-    // โหลดใหม่เฉพาะตอนอัปเดตเวอร์ชัน (ไม่ใช่ตอนติดตั้ง service worker ครั้งแรก)
-    let reloading = false, hadController = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloading) { reloading = true; location.reload(); } hadController = true; });
+    // หน้านี้สั่งอัปเดตเอง → run() โหลดใหม่ · แท็บอื่นสั่งอัปเดต → โหลดใหม่ตาม (ไม่ใช่ตอนติดตั้งครั้งแรก)
+    let hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !upd.busy) location.reload(); hadController = true; });
     navigator.serviceWorker.register('sw.js').then(reg => {
-      const offer = (w) => banner(`<span>${U.icon('download')} มีเวอร์ชันใหม่ของแอป</span><button type="button" class="btn btn-sm" data-go>อัปเดตเลย</button>`, () => w.postMessage('skipWaiting'));
-      if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+      upd.reg = reg;
+      if (reg.waiting && navigator.serviceWorker.controller) found(reg.waiting);
       reg.addEventListener('updatefound', () => {
         const w = reg.installing;
-        w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
+        if (!w || !navigator.serviceWorker.controller) return;
+        if (!upd.busy && !document.querySelector('.upd-back')) banner(`<span class="upd-bar"><i class="upd-spin"></i><span><b>กำลังดาวน์โหลดเวอร์ชันใหม่…</b>ใช้งานต่อได้ตามปกติ</span></span>`, () => {});
+        w.addEventListener('statechange', () => {
+          if (w.state === 'installed') found(w);
+          if (w.state === 'redundant') document.querySelectorAll('.app-banner').forEach(x => x.remove());
+        });
       });
-      setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
+      setInterval(() => checkNow(false), 60 * 60 * 1000);
+      // กลับมาเปิดแอป (สลับจากแอปอื่น) → ตรวจหาเวอร์ชันใหม่ (ไม่เกินทุก 10 นาที)
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastCheck > 6e5) checkNow(false); });
     }).catch(e => console.warn('sw', e));
+    Store.ready && Promise.resolve(Store.ready).then(() => setTimeout(showDone, 500), () => setTimeout(showDone, 500));
+    /* บรรทัดเวอร์ชัน + ปุ่มตรวจหาอัปเดต ในเมนู (มือถือ) */
+    EXT.bindChrome.push(() => {
+      const card = document.querySelector('#moreSheet .sheet-card');
+      if (!card || card.querySelector('.sheet-ver')) return;
+      const row = document.createElement('div');
+      row.className = 'sheet-ver';
+      row.innerHTML = `<span>${U.icon('shield')} เวอร์ชัน ${esc2(verText(VER) || '-')}</span><button type="button" class="btn btn-ghost btn-sm">ตรวจหาอัปเดต</button>`;
+      row.querySelector('button').onclick = (e) => { e.stopPropagation(); document.querySelector('#moreSheet').classList.remove('open'); checkNow(true); };
+      card.appendChild(row);
+    });
   }
 
   /* ---- ติดตั้งในคลิกเดียว (Chrome / Edge / Samsung Internet บน Android และคอมพิวเตอร์) ---- */

@@ -147,6 +147,9 @@ var GasBackend = (function () {
       if (!files.has(ref)) files.set(ref, call({ action: 'getFile', args: [ref] }).then(r => r.dataUrl).catch(e => { files.delete(ref); throw e; }));
       return files.get(ref);
     },
-    pollFast(on) { if (fast !== on) { fast = on; schedule(); } }
+    pollFast(on) { if (fast !== on) { fast = on; schedule(); } },
+    /* รอให้คำสั่งที่ค้างส่งถึง server ครบ (ใช้ก่อนอัปเดตแอป) */
+    flush() { return queue.catch(() => {}); },
+    busy() { return pending; }
   };
 })();

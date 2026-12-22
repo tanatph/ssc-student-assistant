@@ -48,6 +48,8 @@
     reset: () => backend.reset(),
     fileUrl: (ref) => backend.fileUrl(ref),
     pollFast: (on) => backend.pollFast(on),
+    flush: () => backend.flush ? backend.flush() : Promise.resolve(),
+    busy: () => backend.busy ? backend.busy() : 0,
     /* มีข้อมูลใหม่จาก server / แท็บอื่น */
     onRemote: (f) => remote.push(f),
     /* server ปฏิเสธคำสั่ง */

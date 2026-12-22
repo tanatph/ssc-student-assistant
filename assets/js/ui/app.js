@@ -137,9 +137,9 @@
     else actions = `<a class="btn btn-ghost btn-sm" href="#/login"><span class="btn-text">เข้าสู่ระบบ</span><span class="sr-only">เข้าสู่ระบบ</span>${icon('user')}</a><a class="btn btn-sm" href="#/register">สมัครเลย</a>`;
     actions += `<button class="btn btn-ghost btn-sm btn-icon menu-btn" id="menuBtn" aria-label="เมนู">${icon('menu')}</button>`;
     $('#navActions').innerHTML = actions;
-    EXT.bindChrome.forEach(f => f());
     $('#menuBtn').onclick = () => $('#navLinks').classList.toggle('open');
     renderBottomNav(u, path, links, rooms);
+    EXT.bindChrome.forEach(f => f());
   }
 
   /* แถบนำทางด้านล่างบนมือถือ — เมนูหลักตามบทบาท + "เมนู" เปิดรายการทั้งหมด */
